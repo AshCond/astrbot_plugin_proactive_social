@@ -40,7 +40,7 @@ from . import impulse
 from . import group_air, open_items, simulated_message, thoughts
 from . import mind_integration
 from .mind import MindPipeline
-from . import history_ingest, identity
+from . import history_ingest, identity, platform_scope
 from . import memory_bridge
 from . import pacing
 from .clock import (
@@ -455,6 +455,26 @@ SEND_FAIL_PLATFORM_MAX = 43200.0     # 12 小时封顶
 # 用户本来就在面板里敲字，插件主动去敲他没有意义；更糟的是每次开新会话 UUID 都变，
 # 会被当成一个新「用户」反复建档，把候选池撑大、把每轮的尝试配额吃光。
 PROACTIVE_SKIP_PLATFORMS = frozenset({"webchat"})
+
+
+def _group_candidate_live(engine: Any, bid: str, group: Any) -> bool:
+    """群候选是否落在当前有效平台/账号上。
+
+    最小替身引擎没有 _candidate_scope_live 时按旧行为放行（替身测的是别的
+    行为）；真实引擎按平台加载与账号连接状态判定。
+    """
+    if not isinstance(group, dict):
+        return False
+    check = getattr(engine, "_candidate_scope_live", None)
+    if not callable(check):
+        return True
+    platform = identity.session_instance(group.get("umo"))
+    if not platform:
+        return False
+    try:
+        return bool(check(bid, platform))
+    except Exception:
+        return False
 
 
 def _event_umo(event: Any) -> str:
@@ -2674,6 +2694,15 @@ class SocialEngine:
 
         # 群消息走群聊心流那条路（与私聊主动各自独立开关），不进 per-user 记录。
         # 注意：private_only 只管私聊侧；群聊侧由 group_* 开关控制。
+        # 在分岔前记下这个平台实例的真实 bot 账号：群聊与私聊事件都带 self_id，
+        # 换号/停用后旧账号桶是否失效，以这份观察为准。
+        try:
+            _live_bid = SocialEngine._get_bot_id(event)
+            _live_platform = identity.session_instance(_event_umo(event))
+            if identity.usable_account(_live_bid) and _live_platform:
+                self.state.note_live_account(_live_platform, _live_bid)
+        except Exception as exc:
+            logger.debug(f"[autonomous_social] 记录平台当前账号失败: {exc}")
         if self._detect_is_group(event):
             await self._observe_group(event, msg)
             return
@@ -4378,6 +4407,8 @@ class SocialEngine:
                 continue
             if _platform_skipped(str(group.get("umo") or "")):
                 continue
+            if not _group_candidate_live(self, bid, group):
+                continue
             if groupflow.silence_followup_due(
                 group, now, delay, is_quiet=is_quiet, asleep=asleep
             ):
@@ -4401,6 +4432,8 @@ class SocialEngine:
             # 群条目可能是 null/非 dict（手改、旧版残留、外部工具写入）：
             # 直接 `g.get()` 会让整个角色这一轮破冰报废，跳过这一个就好。
             if not isinstance(g, dict) or not g.get("umo"):
+                continue
+            if not _group_candidate_live(self, bid, g):
                 continue
             if groupflow.icebreak_due(
                 g, now,
@@ -4457,6 +4490,8 @@ class SocialEngine:
         for gid, g in self.state.groups(bid).items():
             # 同上：坏群条目只跳过它自己，别让整个角色这一轮起不了话头。
             if not isinstance(g, dict) or not g.get("umo"):
+                continue
+            if not _group_candidate_live(self, bid, g):
                 continue
             if groupflow.group_topic_due(
                 g, now,
@@ -7881,6 +7916,88 @@ class SocialEngine:
         bots = self.state.data.get("bots", {}) or {}
         return [(str(bid), "") for bid, row in bots.items() if isinstance(row, dict)]
 
+    def _candidate_scope_live(self, bid: str, platform: str) -> bool:
+        """这个 (账号, 平台实例) 现在是否还能生成候选/发出消息。
+
+        账号必须可确认；平台必须是 AstrBot 当前加载的实例；OneBot 反向 WS
+        适配器连接着时，账号还必须是它当前连着的 self_id。适配器不暴露连接
+        明细时用 state 里最近一次观察到的 self_id；两者都没有才保持宽松。
+        """
+        bid = str(bid or "")
+        platform = str(platform or "")
+        if not identity.usable_account(bid) or not platform:
+            return False
+        try:
+            observed = self.state.live_accounts()
+        except Exception:
+            observed = {}
+        return platform_scope.scope_is_live(
+            getattr(self, "context", None),
+            platform,
+            bid,
+            observed=observed,
+            skip_platforms=PROACTIVE_SKIP_PLATFORMS,
+        )
+
+    def _legacy_flat_platforms(self, bid: str) -> List[str]:
+        """没有平台桶的旧扁平记录：返回唯一能安全认领它们的平台。
+
+        旧版 users 表只靠 umo 前缀认平台；state._adopt_legacy_platform 在这
+        个账号已经存在别的平台桶时拒绝迁移，所以多平台混在一起的旧记录按
+        失效对待，不生成候选。单一平台时进入该平台作用域会自动认领。
+        """
+        bots = self.state.data.get("bots")
+        bot = bots.get(str(bid)) if isinstance(bots, dict) else None
+        if not isinstance(bot, dict):
+            return []
+        buckets = bot.get("_user_platforms")
+        if isinstance(buckets, dict) and any(str(k) for k in buckets if str(k)):
+            return []
+        users = bot.get("users")
+        if not isinstance(users, dict):
+            return []
+        platforms = {
+            identity.session_instance(row.get("umo"))
+            for row in users.values()
+            if isinstance(row, dict)
+        }
+        platforms.discard("")
+        if len(platforms) != 1:
+            return []
+        return [next(iter(platforms))]
+
+    def _candidate_scopes(self) -> List[Tuple[str, str]]:
+        """只返回当前有效（平台已加载、账号已连接）的候选作用域。"""
+        if not platform_scope.host_has_platform_info(getattr(self, "context", None)):
+            # 宿主不暴露平台注册表（最小替身/测试）时保留旧行为，不误伤。
+            return [
+                (str(bid), str(platform))
+                for bid, platform in SocialEngine._account_scopes(self)
+                if identity.usable_account(bid)
+            ]
+        out: List[Tuple[str, str]] = []
+        seen = set()
+        for bid, platform in SocialEngine._account_scopes(self):
+            bid = str(bid or "")
+            platform = str(platform or "")
+            if not identity.usable_account(bid):
+                continue
+            targets = [platform] if platform else SocialEngine._legacy_flat_platforms(self, bid)
+            for target in targets:
+                key = (bid, target)
+                if key in seen:
+                    continue
+                if SocialEngine._candidate_scope_live(self, bid, target):
+                    seen.add(key)
+                    out.append(key)
+        return out
+
+    def _group_scope_live(self, bid: str, group: Any) -> bool:
+        if not isinstance(group, dict):
+            return False
+        platform = identity.session_instance(group.get("umo"))
+        return bool(platform) and SocialEngine._candidate_scope_live(self, bid, platform)
+
     def _record_persona(self, bid: str, uid: str, u: Optional[Dict[str, Any]] = None) -> str:
         if isinstance(u, dict) and "__persona_id" in u:
             return str(u.get("__persona_id") or "")
@@ -9436,8 +9553,7 @@ class SocialEngine:
         if now - self._last_flush > FLUSH_INTERVAL_SECONDS:
             self.state.flush()
             self._last_flush = now
-        accounts = [(bid, instance) for bid, instance in SocialEngine._account_scopes(self)
-                    if identity.usable_account(bid)]
+        accounts = SocialEngine._candidate_scopes(self)
         raw_bots = self.state.data.get("bots", {}) or {}
         bots = list(dict.fromkeys([bid for bid, _ in accounts] + [
             str(bid) for bid, row in raw_bots.items()

@@ -791,6 +791,36 @@ class SocialState:
             self.mark_dirty()
         return _PersonaUserView(shared, route)
 
+    def note_live_account(self, platform: str, bid: str) -> None:
+        """记住某平台实例最近一次被本插件真实观察到的 bot 账号。
+
+        AstrBot 的反向 WS 适配器能直接报出当前连着哪些 self_id；其它适配器
+        没有这个接口，只能靠真实事件里的事件 self_id 认账号。这里持久化每次
+        观察到的 (platform, bid)，候选生成据此排除换号前的失效账号桶。
+        """
+        platform = str(platform or "").strip()
+        bid = str(bid or "").strip()
+        if not platform or not bid:
+            return
+        live = self.data.get("_live_accounts")
+        if not isinstance(live, dict):
+            live = self.data["_live_accounts"] = {}
+        if live.get(platform) == bid:
+            return
+        live[platform] = bid
+        self.mark_dirty()
+
+    def live_accounts(self) -> Dict[str, str]:
+        """平台实例 → 最近观察到的 bot 账号；没有记录时为空表。"""
+        live = self.data.get("_live_accounts")
+        if not isinstance(live, dict):
+            return {}
+        return {
+            str(platform): str(bid)
+            for platform, bid in live.items()
+            if platform and bid
+        }
+
     def known_bot_ids(self) -> set:
         """本进程见过「自己也在发言」的 bot id 集合（多 bot 同进程部署时的兄弟）。
 
