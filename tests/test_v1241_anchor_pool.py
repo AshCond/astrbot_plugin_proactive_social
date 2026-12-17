@@ -214,8 +214,12 @@ class AnchorLevelCrossUserGuard(unittest.TestCase):
                       "没进 remembered → 下一轮还会重新派生同一件事")
 
     def test_engine_uses_only_the_current_users_anchor_cooldown(self):
-        from social import engine as engine_mod
-        src = Path(engine_mod.__file__).read_text(encoding="utf-8")
+        from social import engine as engine_mod, speaking_pipeline
+        src = (
+            Path(engine_mod.__file__).read_text(encoding="utf-8")
+            + "\n"
+            + Path(speaking_pipeline.__file__).read_text(encoding="utf-8")
+        )
         self.assertIn("anchor_used_for(", src)
         self.assertIn("anchor_repeat_cooldown_hours", src)
         self.assertNotIn("_check_cross_user", src)

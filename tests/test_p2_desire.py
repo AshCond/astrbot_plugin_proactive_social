@@ -51,7 +51,7 @@ def _install_stub() -> None:
 _install_stub()
 sys.path.insert(0, str(PLUGIN_ROOT))
 
-from social import anchors, desire, engine as engine_mod, threads  # noqa: E402
+from social import anchors, desire, engine as engine_mod, speaking_pipeline, threads  # noqa: E402
 from social.config import SocialConfig  # noqa: E402
 from social.engine import SocialEngine  # noqa: E402
 from social.state import SocialState  # noqa: E402
@@ -60,7 +60,11 @@ NOW = 1_700_000_000.0
 DAY = 86400.0
 DT = datetime(2023, 11, 15, 14, 0)
 
-_ENGINE_SRC = Path(engine_mod.__file__).read_text(encoding="utf-8")
+_ENGINE_SRC = (
+    Path(engine_mod.__file__).read_text(encoding="utf-8")
+    + "\n"
+    + Path(speaking_pipeline.__file__).read_text(encoding="utf-8")
+)
 
 # 每个用例拿一份**真实的**默认用户状态（不是手捏的 dict），再盖上要测的字段——
 # 这样默认字段口径跟着 state._default_user() 走，不会因为那边加字段而假失败。

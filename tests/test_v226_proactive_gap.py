@@ -128,7 +128,11 @@ class HardGapTest(unittest.TestCase):
         self.assertAlmostEqual(eng._hard_gap_left(u, NOW), 1440 * 60 - 60, places=3)
 
     def test_gate_wired_without_cue_exemption(self):
-        src = (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+        src = (
+            (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+            + "\n"
+            + (PLUGIN_ROOT / "social" / "speaking_pipeline.py").read_text(encoding="utf-8")
+        )
         self.assertIn("_hard_gap_left(self, u, self._time())", src)
         self.assertIn('"proactive_min_gap"', src)
         # 硬闸必须在「cooldown」那条可豁免的闸之后，且不带 has_cue 条件

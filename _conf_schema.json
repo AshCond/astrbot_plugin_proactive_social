@@ -220,6 +220,15 @@
             "allow_private_chat": true
         }
     },
+    "simulated_message_enabled": {
+        "type": "bool",
+        "default": true,
+        "description": "主动消息改由模型读模拟用户上下文后正常回复",
+        "hint": "开：插件只决定何时触发，把处境写成模拟用户消息注入正常回复链路，角色由主模型带着人格与 Humanoid 注入自己说话。关或宿主不支持注入时退回旧生成路径。",
+        "condition": {
+            "allow_private_chat": true
+        }
+    },
     "skip_cooldown_minutes": {
         "type": "int",
         "default": 5,
@@ -1328,6 +1337,15 @@
             "special_care_enabled": true
         }
     },
+    "mind_pipeline_enabled": {
+        "type": "bool",
+        "default": true,
+        "description": "启用社交运行时（状态机与发送前后心理流水线）",
+        "hint": "开启后主动消息会经过显式状态机：发送前犹豫/起草/改写/检查/预想反应，发送后进入等待与未回分支，按时间推进 60 条微行为与情绪变化。关闭则退回旧的单轮生成与发送。",
+        "condition": {
+            "enabled": true
+        }
+    },
     "remedy_retry_enabled": {
         "type": "bool",
         "default": true,
@@ -1367,6 +1385,31 @@
         "default": true,
         "description": "别人互聊时可以插话",
         "hint": "交给模型判断：接得上才插，接不上不插。",
+        "condition": {
+            "allow_group_chat": true
+        }
+    },
+    "group_air_enabled": {
+        "type": "bool",
+        "default": true,
+        "description": "群读空气与插话走正常回复链路",
+        "hint": "开：谁说话先做读空气判定，值得接时由正常回复链路生成并发送，不再由插件写台词；旧的心流生成式接话让路。关：退回旧群心流。",
+        "condition": {
+            "allow_group_chat": true
+        }
+    },
+    "group_air_gap_seconds": {
+        "type": "int",
+        "default": 60,
+        "min": 0,
+        "max": 3600,
+        "slider": {
+            "min": 0,
+            "max": 3600,
+            "step": 10
+        },
+        "description": "群插话两次之间的最短间隔（秒）",
+        "hint": "防止群里连着刷屏；0 表示不限制。",
         "condition": {
             "allow_group_chat": true
         }

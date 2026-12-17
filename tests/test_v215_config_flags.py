@@ -136,7 +136,8 @@ class SchemaContractTest(unittest.TestCase):
         # v3.0.2 adds group_targets 与 group_proactive_gap_seconds（群聊按角色绑定、群内错峰）。
         # v4.1.0 adds the impulse layer: impulse_enabled / impulse_daily_max /
         # impulse_cooldown_minutes（每天 1–2 次「没有由头也想说话」）。
-        self.assertEqual(len(SCHEMA), 149)
+        # v4.3.10 adds simulated_message_enabled / group_air_enabled / group_air_gap_seconds.
+        self.assertEqual(len(SCHEMA), 153)
 
     def test_schema_json_has_no_duplicate_keys(self):
         # json.loads 会静默保留后一个同名键；重复键会让面板只显示一个、_d() 读到另一个。
@@ -223,7 +224,7 @@ class ReadmeTest(unittest.TestCase):
     def test_count_line_matches_schema(self):
         self.assertEqual(_readme_count(), len(SCHEMA))
         # The README schema count stays synchronized with the active properties.
-        self.assertEqual(_readme_count(), 149)
+        self.assertEqual(_readme_count(), 153)
 
 
 class EngineWiringTest(unittest.TestCase):

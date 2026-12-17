@@ -1201,6 +1201,8 @@ class SocialConfig:
     # 硬安全拒绝直接丢弃、不重写。
     remedy_retry_enabled: bool = True
     remedy_retry_attempts: int = REMEDY_RETRY_ATTEMPTS_DEFAULT
+    # 社交运行时：显式状态机 + 发送前/后/未回心理流水线 + 微行为库。
+    mind_pipeline_enabled: bool = True
     # v2.1.2：每个角色在所有群里一天最多主动说几条（破冰 + 起话头 + 心流都算）。
     # 0 = 不设总上限（只按每群各自的额度）。
     group_daily_total_cap: int = GROUP_DAILY_TOTAL_CAP_DEFAULT
@@ -1218,6 +1220,12 @@ class SocialConfig:
     # 「不是必须，但是能不能插嘴看模型」。关掉退回旧语义：这两种场合一律不插。
     # 频率/窗口/配额等护栏不受它影响，仍然全部生效。
     group_interject_others: bool = True
+    # v4.4.0：主动消息走「模拟用户消息」——插件只保留触发机制，角色台词交给主模型
+    # 走正常回复链路。宿主不支持事件注入时自动退回旧生成路径。
+    simulated_message_enabled: bool = True
+    # v4.4.0：群聊读空气/插话走 AngelHeart 式事件唤醒；旧的生成式心流让路。
+    group_air_enabled: bool = True
+    group_air_gap_seconds: int = 60
     group_stale_days: int = GROUP_STALE_DAYS_DEFAULT
     group_message_retention_days: int = GROUP_MESSAGE_RETENTION_DEFAULT
     group_ref_sample_size: int = GROUP_REF_SAMPLE_DEFAULT
@@ -1861,6 +1869,7 @@ class SocialConfig:
             care_policy=gl("care_policy", None),
             remedy_retry_enabled=gb("remedy_retry_enabled", True),
             remedy_retry_attempts=remedy_attempts,
+            mind_pipeline_enabled=gb("mind_pipeline_enabled", True),
             group_topic_dedup_hours=max(
                 GROUP_TOPIC_DEDUP_HOURS_MIN,
                 min(
@@ -1885,6 +1894,9 @@ class SocialConfig:
             local_materials_enabled=gb("local_materials_enabled", True),
             group_mention_member=gb("group_mention_member", False),
             group_interject_others=gb("group_interject_others", True),
+            simulated_message_enabled=gb("simulated_message_enabled", True),
+            group_air_enabled=gb("group_air_enabled", True),
+            group_air_gap_seconds=max(0, min(3600, gi("group_air_gap_seconds", 60))),
             group_stale_days=max(
                 GROUP_STALE_DAYS_MIN, min(GROUP_STALE_DAYS_MAX, gi("group_stale_days", GROUP_STALE_DAYS_DEFAULT))
             ),

@@ -102,6 +102,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from social import engine as engine_mod  # noqa: E402
+from social import group_air_integration as group_air_integration_mod  # noqa: E402
 from social import groupflow  # noqa: E402
 from social.clock import seconds_until_quiet_end  # noqa: E402
 from social.config import SocialConfig  # noqa: E402
@@ -611,7 +612,7 @@ class FlowActivityGateTest(unittest.TestCase):
 
     def test_no_new_call_sites(self):
         """两处调用点都必须传 activity，且不能有别处偷偷再调一次。"""
-        src = inspect.getsource(engine_mod)
+        src = inspect.getsource(engine_mod) + "\n" + inspect.getsource(group_air_integration_mod)
         self.assertEqual(src.count("groupflow.flow_should_consider("), 2)
         observe_src = inspect.getsource(SocialEngine._observe_group)
         inner_src = inspect.getsource(SocialEngine._flow_reply_inner)
@@ -679,6 +680,7 @@ class GroupActivityTrackingTest(unittest.TestCase):
     def test_flow_gate_receives_the_computed_activity(self):
         """`_observe_group` 真把 activity 传进闸门（不只是源码里有那行字）。"""
         eng = _engine()
+        eng.cfg.group_air_enabled = False
         eng.state.note_bot_id("bot2")
         eng.state.group("bot1", "g1")["flow_open_until"] = NOW + 600  # 窗口开着
         captured = []
@@ -707,6 +709,7 @@ class GroupActivityTrackingTest(unittest.TestCase):
     def test_generation_recheck_also_receives_activity(self):
         """生成前重校（`_flow_reply_inner`）同样要传 activity。"""
         eng = _engine()
+        eng.cfg.group_air_enabled = False
         eng.running = True
         state = eng.state.group("bot1", "g1")
         state["umo"] = "aiocqhttp:GroupMessage:g1"

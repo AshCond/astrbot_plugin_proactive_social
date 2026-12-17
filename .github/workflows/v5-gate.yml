@@ -1,0 +1,23 @@
+name: v5-gate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test runner
+        run: python -m pip install --upgrade pip pytest
+      - name: Compile check
+        run: python -m compileall -q social tests main.py
+      - name: Schema/defaults check
+        run: python -m pytest -q tests/test_v215_config_flags.py tests/test_v2252_defaults_source_sync.py
+      - name: Full test suite
+        run: python -m pytest -q

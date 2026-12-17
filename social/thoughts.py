@@ -1,0 +1,445 @@
+"""Thought / Opportunity / EvidenceSnapshot / DeliveryPlan。
+
+对照 private_companion 的 proactive/models.py：主动消息不再靠「念头攒到 X」
+或 16 种意图随机抽，而是先有真实机会与证据，再决定要不要说、怎么说。
+
+证据只从真实存在的东西来：
+- 对方真的说过的话（ASO 账本 / 会话历史）
+- 她正在做的事（Humanoid Core brief 的 day.doing / next）
+- 说好要问的事（cue）、没问完的话头（loop）、未完话头（open_items）
+- 已经过期的由头不会再被拿来复读（7 天去重）
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import hashlib
+import re
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+from astrbot.api import logger
+
+THOUGHT_REPEAT_DAYS = 7.0
+THOUGHT_OPPORTUNITY_TTL = 6 * 3600.0
+THOUGHT_HISTORY_MAX = 30
+
+
+def _num(value: Any) -> float:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return out if out == out else 0.0
+
+
+def _clean(text: Any, limit: int = 120) -> str:
+    return " ".join(str(text or "").split())[: max(1, int(limit))]
+
+
+def _norm(text: Any) -> str:
+    lowered = str(text or "").lower()
+    return re.sub(r"[\s\W_]+", "", lowered, flags=re.UNICODE)[:80]
+
+
+def _key(text: Any) -> str:
+    raw = _norm(text)
+    if not raw:
+        return ""
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass
+class EvidenceSnapshot:
+    scope: str = ""
+    captured_at: float = 0.0
+    sources: List[str] = field(default_factory=list)
+    facts: List[str] = field(default_factory=list)
+    assets: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Opportunity:
+    opportunity_id: str
+    scope: str
+    opened_at: float
+    expires_at: float
+    source: str
+    summary: str
+    evidence: EvidenceSnapshot
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = asdict(self)
+        out["evidence"] = self.evidence.to_dict()
+        return out
+
+
+@dataclass
+class Thought:
+    thought_id: str
+    opportunity: Opportunity
+    kind: str
+    summary: str
+    evidence: EvidenceSnapshot
+    weight: float = 1.0
+    share_candidate: bool = True
+    dedupe_key: str = ""
+    source: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = asdict(self)
+        out["opportunity"] = self.opportunity.to_dict()
+        out["evidence"] = self.evidence.to_dict()
+        return out
+
+
+@dataclass
+class DeliveryPlan:
+    thought_id: str
+    target: str
+    channel: str
+    created_at: float
+    expires_at: float
+    simulated_message: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _conversation_rows(u_copy: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw = u_copy.get("conversation")
+    if not isinstance(raw, list):
+        return []
+    rows: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        text = _clean(item.get("text") or item.get("content") or "", 300)
+        if not text:
+            continue
+        rows.append(
+            {
+                "dir": "out" if str(item.get("dir") or item.get("role") or "") in ("out", "assistant", "bot") else "in",
+                "text": text,
+                "ts": _num(item.get("ts")),
+            }
+        )
+    return rows
+
+
+def _recent_thought_keys(u: Dict[str, Any], now: float) -> set:
+    hist = u.get("thought_history")
+    if not isinstance(hist, list):
+        return set()
+    cutoff = now - THOUGHT_REPEAT_DAYS * 86400.0
+    keys = set()
+    for row in hist:
+        if not isinstance(row, dict):
+            continue
+        if _num(row.get("at")) >= cutoff:
+            key = str(row.get("key") or "")
+            if key:
+                keys.add(key)
+    return keys
+
+
+def _brief_day_lines(engine: Any, u_copy: Dict[str, Any], brief: Any) -> List[str]:
+    if not isinstance(brief, dict):
+        brief = u_copy.get("_brief")
+    if not isinstance(brief, dict):
+        return []
+    try:
+        fn = getattr(engine, "_brief_context_lines", None)
+        if callable(fn):
+            text = fn(brief, include_day=True)
+            if text:
+                return [line.strip() for line in str(text).splitlines() if line.strip()]
+    except Exception:
+        pass
+    day = brief.get("day") if isinstance(brief.get("day"), dict) else {}
+    lines: List[str] = []
+    if day.get("doing"):
+        lines.append("正在 " + _clean(day.get("doing"), 80))
+    if day.get("next"):
+        nxt = day.get("next")
+        if isinstance(nxt, (list, tuple)):
+            nxt = "、".join(str(x) for x in nxt[:1])
+        lines.append("接下来 " + _clean(nxt, 80))
+    return lines
+
+
+def build_thought(
+    engine: Any,
+    *,
+    bid: str,
+    uid: str,
+    u: Dict[str, Any],
+    u_copy: Optional[Dict[str, Any]] = None,
+    brief: Any = None,
+    core_context: str = "",
+    now: float = 0.0,
+    preset: Any = None,
+) -> Optional[Thought]:
+    """从真实证据里选一个此刻值得说的 Thought。没有就返回 None（不硬编由头）。"""
+    u_copy = u_copy if isinstance(u_copy, dict) else {}
+    now = float(now or time.time())
+    scope = str(u_copy.get("umo") or u.get("umo") or "")
+    target_name = _clean(
+        u_copy.get("_call_name")
+        or u_copy.get("_nickname")
+        or u_copy.get("name")
+        or uid,
+        24,
+    ) or str(uid)
+    rows = _conversation_rows(u_copy)
+    last_in = next((r["text"] for r in reversed(rows) if r["dir"] == "in"), "")
+    last_out = next((r["text"] for r in reversed(rows) if r["dir"] == "out"), "")
+    day_lines = _brief_day_lines(engine, u_copy, brief)
+    candidates: List[Dict[str, Any]] = []
+
+    def add_candidate(source: str, summary: str, fact: str, kind: str, weight: float, key_text: str = "") -> None:
+        summary = _clean(summary, 110)
+        if not summary:
+            return
+        key = _key(key_text or summary)
+        if not key:
+            return
+        candidates.append(
+            {
+                "source": source,
+                "summary": summary,
+                "fact": _clean(fact or summary, 180),
+                "kind": kind,
+                "weight": float(weight),
+                "key": key,
+            }
+        )
+
+    # 1. 还没接完的话头
+    try:
+        from . import open_items  # late import, avoids import cycles
+
+        open_row = open_items.select_for_prompt(u, now)
+    except Exception:
+        open_row = None
+    if isinstance(open_row, dict):
+        add_candidate(
+            "未完话头",
+            "接着之前没问完的话：" + str(open_row.get("text", "")),
+            str(open_row.get("text", "")),
+            "conversation",
+            2.4,
+            "open:" + str(open_row.get("text", "")),
+        )
+
+    # 2. 说好要问/到点的 cue
+    try:
+        cue = _clean(u.get("cue") or "", 100)
+        cue_due = _num(u.get("cue_due"))
+        cue_expire = _num(u.get("cue_expire_at"))
+        if cue and (cue_due <= 0 or cue_due <= now) and (cue_expire <= 0 or now <= cue_expire):
+            add_candidate("说好的事", cue, cue, "conversation", 2.3, "cue:" + cue)
+    except Exception:
+        pass
+
+    # 3. 没问完结果的 loop
+    try:
+        loops = u.get("loops")
+        if not isinstance(loops, list):
+            loops = []
+            flat = _clean(u.get("loop") or "", 100)
+            if flat:
+                loops = [{"about": flat, "due": _num(u.get("loop_due")), "expire_at": _num(u.get("loop_expire_at"))}]
+        for row in loops:
+            if not isinstance(row, dict):
+                continue
+            about = _clean(row.get("about") or "", 100)
+            due = _num(row.get("due"))
+            expire = _num(row.get("expire_at"))
+            if not about or (due > 0 and due > now) or (expire > 0 and now > expire):
+                continue
+            add_candidate("未完话题", about, about, "conversation", 2.2, "loop:" + about)
+            break
+    except Exception:
+        pass
+
+    # 4. 她此刻正在做的事（Humanoid Core 的 day）
+    for line in day_lines:
+        if "正在" in line or "接下来" in line:
+            text = line.split(":", 1)[-1].strip() if ":" in line else line
+            add_candidate("她正在过自己的生活", "想跟" + target_name + "说说：" + _clean(text, 90), line, "share", 1.6, "day:" + text)
+
+    # 5. 对方最近真的说过的话
+    if last_in:
+        add_candidate(
+            "对方最近说的话",
+            "对方之前说：" + _clean(last_in, 70),
+            last_in,
+            "conversation",
+            1.5,
+            "in:" + _clean(last_in, 70),
+        )
+
+    # 6. 手动触发/外部传入的 preset
+    if preset:
+        try:
+            p_meta = preset[1] if isinstance(preset, (tuple, list)) and len(preset) > 1 else {}
+            about = _clean((p_meta or {}).get("about") or "", 100)
+            if about:
+                add_candidate("手动触发", about, about, "conversation", 2.0, "preset:" + about)
+        except Exception:
+            pass
+
+    # 7. 状态里的 said（她记着的对方的话）
+    try:
+        said = u_copy.get("_said") or []
+        for row in reversed(list(said)):
+            if isinstance(row, dict):
+                text = _clean(row.get("said") or row.get("text") or "", 70)
+            else:
+                text = _clean(row, 70)
+            if text:
+                add_candidate("她记得对方说过的话", text, text, "conversation", 1.2, "said:" + text)
+                break
+    except Exception:
+        pass
+
+    # 没有真实证据时，只留「隔了一阵想起对方」这一句普通念头，不编事实。
+    if not candidates:
+        add_candidate(
+            "普通的惦记",
+            "隔了一阵没聊，想起" + target_name + "了",
+            "隔了一阵没聊",
+            "conversation",
+            0.5,
+            "fallback:missing",
+        )
+
+    used = _recent_thought_keys(u, now)
+    fresh = [c for c in candidates if c["key"] not in used]
+    if not fresh:
+        return None
+    fresh.sort(key=lambda c: (-c["weight"], c["summary"]))
+    pick = fresh[0]
+
+    evidence = EvidenceSnapshot(
+        scope=scope,
+        captured_at=now,
+        sources=[pick["source"]],
+        facts=[pick["fact"]],
+    )
+    opportunity = Opportunity(
+        opportunity_id=uuid.uuid4().hex[:12],
+        scope=scope,
+        opened_at=now,
+        expires_at=now + THOUGHT_OPPORTUNITY_TTL,
+        source=pick["source"],
+        summary=pick["summary"],
+        evidence=evidence,
+    )
+    thought = Thought(
+        thought_id=uuid.uuid4().hex[:12],
+        opportunity=opportunity,
+        kind=pick["kind"],
+        summary=pick["summary"],
+        evidence=evidence,
+        weight=pick["weight"],
+        share_candidate=True,
+        dedupe_key=pick["key"],
+        source=pick["source"],
+    )
+    return thought
+
+
+def compose_simulated_message(
+    engine: Any,
+    *,
+    thought: Thought,
+    u_copy: Dict[str, Any],
+    u: Dict[str, Any],
+    now: float,
+    bid: str,
+    uid: str,
+    core_context: str = "",
+    open_item: Optional[Dict[str, Any]] = None,
+) -> str:
+    """把 Thought 写成一段「模拟用户消息」交给主模型读。
+
+    它不是角色台词，也不是要发出去的消息；主模型顺着正常回复链路自己说话。
+    """
+    u_copy = u_copy if isinstance(u_copy, dict) else {}
+    target = _clean(
+        u_copy.get("_call_name")
+        or u_copy.get("_nickname")
+        or u_copy.get("name")
+        or uid,
+        24,
+    ) or str(uid)
+    her = _clean(u_copy.get("_her_name") or "", 24)
+    try:
+        moment = engine._moment_of(bid, now)
+        when = moment.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
+    day_lines = _brief_day_lines(engine, u_copy, u_copy.get("_brief"))
+    conv_rows = _conversation_rows(u_copy)[-6:]
+    lines: List[str] = []
+    lines.append("【这是角色自己的起念背景，不是对方真的发来的消息，也不是要照念的台词。】")
+    lines.append("现在是 " + when + "。")
+    if day_lines:
+        lines.append("你这边：" + "；".join(day_lines))
+    else:
+        lines.append("你这边：过着自己的日常，没有被对方指挥。")
+    if conv_rows:
+        lines.append("你们最近真实的对话：")
+        for row in conv_rows:
+            who = "你" if row["dir"] == "out" else "对方"
+            lines.append("  " + who + "：" + _clean(row["text"], 90))
+    if core_context:
+        cleaned = "\n".join(_clean(x, 160) for x in str(core_context).splitlines()[:4] if x.strip())
+        if cleaned:
+            lines.append(cleaned)
+    lines.append("【起念依据｜内部背景，不是台词】")
+    lines.append(_clean(thought.summary, 120))
+    if thought.source:
+        lines.append("来源：" + _clean(thought.source, 20))
+    if isinstance(open_item, dict) and open_item.get("text"):
+        lines.append("还没接完的话：" + _clean(open_item.get("text"), 100))
+    # 与 legacy 主动生成共用同一份“她真实说过的话”样本；不复制第二套风格算法。
+    try:
+        from .generator import _own_style_block
+
+        style_block = _own_style_block(u_copy)
+    except Exception:
+        style_block = ""
+    if style_block:
+        lines.append(style_block)
+    recent_pro = [
+        _clean(x, 60)
+        for x in (u_copy.get("_recent_proactive") or [" ".join(str(e.get("text", "")).split()) for e in (u.get("proactive_log") or [])[-3:] if isinstance(e, dict)])
+        if _clean(x, 60)
+    ]
+    if recent_pro:
+        lines.append("你最近已经主动说过：" + " / ".join(recent_pro[-2:]) + "。别重复同样的话。")
+    lines.append(
+        "请以" + (her or "你自己") + "平时的样子，结合当前对话和角色此刻的状态，"
+        "自然地对" + target + "开口。起念依据只是背景，可以自然转述、联想、只提其中一部分；"
+        "不要复述摘要、证据或来源，不要解释这条上下文，不要提「模拟」两个字。"
+        "不要为了变化编造新经历，也不要要求对方回复。"
+    )
+    return "\n".join(lines)
+
+
+__all__ = [
+    "EvidenceSnapshot",
+    "Opportunity",
+    "Thought",
+    "DeliveryPlan",
+    "THOUGHT_REPEAT_DAYS",
+    "build_thought",
+    "compose_simulated_message",
+]

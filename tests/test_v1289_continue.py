@@ -529,15 +529,15 @@ class ContinueSpeakEndToEndTest(unittest.IsolatedAsyncioTestCase):
     def _wire(self, eng) -> None:
         """把外部依赖换成桩：模型、平台、会话库、人格、记忆。"""
         decision = types.SimpleNamespace(
-            raw_text="SEND\n那你早点休息吧", send=True,
-            parts=["那你早点休息吧"], promise="",
+            raw_text="SEND\n路上慢点，到家跟我说一声", send=True,
+            parts=["路上慢点，到家跟我说一声"], promise="",
         )
 
         async def _decide(*a, **k):
             return decision
 
         async def _generate(*a, **k):
-            return ["那你早点休息吧"]
+            return ["路上慢点，到家跟我说一声"]
 
         async def _history(_umo):
             return []

@@ -21,6 +21,7 @@ from social.verify import verify_hard_safety
 _HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE
 ENGINE = PLUGIN_ROOT / "social" / "engine.py"
+SPEAKING = PLUGIN_ROOT / "social" / "speaking_pipeline.py"
 VERIFY = PLUGIN_ROOT / "social" / "verify.py"
 MAIN = PLUGIN_ROOT / "main.py"
 
@@ -95,6 +96,9 @@ def _calls_by_owner(path: Path):
 class GateMatrixTest(unittest.TestCase):
     def setUp(self):
         self.calls, self.src = _calls_by_owner(ENGINE)
+        speaking_calls, _speaking_src = _calls_by_owner(SPEAKING)
+        for name, owners in speaking_calls.items():
+            self.calls.setdefault(name, set()).update(owners)
 
     def test_every_gate_has_a_caller(self):
         orphans = [g for g in ENGINE_GATES if not self.calls.get(g)]
@@ -166,6 +170,9 @@ class GateMatrixTest(unittest.TestCase):
             "_send_with_retry",
         ]
         marks = _lines_by_owner(ENGINE, watched)
+        speaking_marks = _lines_by_owner(SPEAKING, watched)
+        for name, gates in speaking_marks.items():
+            marks.setdefault(name, {}).update(gates)
         for path in ("_icebreak", "_flow_reply_inner", "_speak_inner"):
             send_at = marks.get(path, {}).get("_send_with_retry")
             self.assertIsNotNone(send_at, f"{path} 里没找到 _send_with_retry")
@@ -190,7 +197,7 @@ class GateMatrixTest(unittest.TestCase):
         # 连发补充只发 segments[1:]，也就是已经过 _cap_group_segments + 验收的那些段；
         # 群、私聊各一处。若有人在这里新生成文本，这条会红。
         schedule_lines = [
-            ln for ln in self.src.splitlines()
+            ln for ln in (self.src + "\n" + SPEAKING.read_text(encoding="utf-8")).splitlines()
             if ("_schedule_group_burst(" in ln or "_schedule_burst(" in ln)
             and not ln.lstrip().startswith(("def ", "async def "))
         ]

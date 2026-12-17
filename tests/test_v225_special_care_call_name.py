@@ -262,7 +262,11 @@ class SpecialCareBondLineTest(unittest.TestCase):
 
 class SpecialCareWiringTest(unittest.TestCase):
     def test_both_private_proactive_paths_pass_cfg_and_uid(self):
-        src = (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+        src = (
+            (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+            + "\n"
+            + (PLUGIN_ROOT / "social" / "speaking_pipeline.py").read_text(encoding="utf-8")
+        )
         self.assertGreaterEqual(src.count('cfg=getattr(self, "cfg", None), uid=uid'), 2)
 
     def test_generator_reads_pet_name(self):

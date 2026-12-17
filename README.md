@@ -289,7 +289,7 @@ AstrBot 插件页 → 本地安装，上传 zip；或者把整个文件夹放进
 
 ## 全部配置项
 
-> 下表与 [配置 schema](<_conf_schema.json>) 同源，共 149 项：面板里看到的默认值就是这里写的值。
+> 下表与 [配置 schema](<_conf_schema.json>) 同源，共 153 项：面板里看到的默认值就是这里写的值。
 > 父开关关闭时，部分子项会隐藏，但原有值不会因此被清除。
 
 | 配置键 | 默认值 | 中文名与说明 |
@@ -300,7 +300,10 @@ AstrBot 插件页 → 本地安装，上传 zip；或者把整个文件夹放进
 | `activity_level` | `42` | **活跃度**：越高越容易攒够念头开口。 |
 | `debug` | `false` | **调试日志**：把每一步判断的原因写进日志，排错时用。 |
 | `allow_private_chat` | `true` | **允许私聊**：关掉后私聊里不主动开口，回话不受影响。 |
+| `simulated_message_enabled` | `true` | **模拟用户消息触发主动私聊**：插件只判断时机并给模型一段模拟用户上下文，由角色走正常回复链路开口；关掉后退回旧的主动消息生成。 |
 | `allow_group_chat` | `true` | **允许群聊**：关掉后群里不主动开口，被点名回话不受影响。 |
+| `group_air_enabled` | `true` | **群聊读空气接话**：先看完整群聊上下文判断此刻适不适合接，适合就唤醒 AstrBot 正常回复链路；关掉后退回旧的群心流生成。 |
+| `group_air_gap_seconds` | `60` | **群接话错峰秒数**：她在同一个群刚说过话后，至少隔这么久才考虑接下一句（0–3600）。 |
 | `private_only` | `false` | **只主动私聊**：开：只找私聊的人说话，不在群里主动开口。与「只主动群聊」互斥，两个都开等于都不主动。 |
 | `group_only` | `false` | **只主动群聊**：开：只在群里主动说话，不主动找私聊的人。回话不受影响。 |
 | `proactive_provider_ids` | `[]` | **主动消息专用模型**：留空照旧按会话解析；非空列表的回退规则见 `strict_proactive_provider`。 |
@@ -395,6 +398,7 @@ AstrBot 插件页 → 本地安装，上传 zip；或者把整个文件夹放进
 | `private_same_target_gap_seconds` | `60` | **不同角色找同一个人最小间隔**：A 角色刚找过这个人，B 角色想找同一个人时先等这么久（秒，0–600，0 关闭）。只防撞车；防刷屏另有 `user_cooldown_minutes`、`special_care_gap_minutes`、`awaiting_reply`、去重和权限矩阵。 |
 | `care_policy` | `[]` | **角色联系权限矩阵**：写清「哪个角色对哪个人能怎么主动」。支持 `bot_id:uid=allowed`、`bot:id:instance:uid=preferred`、`persona:id:uid=reply_only`、`persona:*:uid=blocked`、`bot:id:uid=quiet`。等级 `allowed`/`preferred`（可主动）、`reply_only`（只回话不主动）、`blocked`（禁止主动）、`quiet`（暂时静默）。只管主动联系，普通回复照旧；精确实例/persona 规则优先于通用账号规则；多条规则冲突时状态页显示冲突原文并停止主动，不会静默。留空 = 全按旧行为。 |
 | `remedy_retry_enabled` | `true` | **被软拦后自动重写一版**：内容闸（证据不足、验收不过、没自然话头、重复、字数超限）拦下时，把原因告诉模型重生成，而不是直接丢掉这一轮。硬安全拒绝、基础设施失败不重写。 |
+| `mind_pipeline_enabled` | `true` | **启用社交运行时**：主动消息发送前走犹豫/起草/改写/检查/预想反应，发送后由显式状态机推进等待、未回与 60 条微行为；关闭则退回旧的单轮生成与发送。 |
 | `remedy_retry_attempts` | `2` | **重写次数上限**：0–2。字数超限会把「实际多少字 / 上限多少字」一起反馈给模型，让它压缩一版。 |
 | `group_mention_member` | `false` | **接话时可以点名群友**：只影响接话，破冰与起话头不点名。 |
 | `group_interject_others` | `true` | **别人互聊时可以插话**：交给模型判断：接得上才插，接不上不插。 |
@@ -505,7 +509,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md) · 仓库 [naliling/astrbot_plugin_autonomous_social](https://github.com/naliling/astrbot_plugin_autonomous_social)
+见 [CHANGELOG.md](CHANGELOG.md) · 仓库 [AshCond/astrbot_plugin_autonomous_social](https://github.com/AshCond/astrbot_plugin_autonomous_social)
 
 ---
 
@@ -515,7 +519,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 反馈渠道：
 
-- GitHub Issues：https://github.com/naliling/astrbot_plugin_autonomous_social/issues
+- GitHub Issues：https://github.com/AshCond/astrbot_plugin_autonomous_social/issues
 - AstrBot 插件市场评论区
 
 ---

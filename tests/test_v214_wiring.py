@@ -496,7 +496,11 @@ class DecideProactiveTest(unittest.TestCase):
 # ─── 五、接线本身（顺序 / 文件格式） ────────────────────────────
 class WiringSourceTest(unittest.TestCase):
     def setUp(self):
-        self.source = (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+        self.source = (
+            (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+            + "\n"
+            + (PLUGIN_ROOT / "social" / "speaking_pipeline.py").read_text(encoding="utf-8")
+        )
 
     def test_imports_guards(self):
         tree = ast.parse(self.source)

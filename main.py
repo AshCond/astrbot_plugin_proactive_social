@@ -60,6 +60,55 @@ if after_message_sent is None:
 else:
     HOOK_AFTER_SENT = True
 
+# 模型生成完成钩子：只记录“生成成功/空回复”，不把它当成发送成功。
+on_llm_response = None
+try:
+    from astrbot.api.event.filter import on_llm_response  # type: ignore[assignment]
+except Exception:
+    try:
+        from astrbot.api.event import filter as _filter_mod  # type: ignore[assignment]
+        on_llm_response = getattr(_filter_mod, "on_llm_response", None)
+    except Exception:
+        on_llm_response = None
+
+if on_llm_response is None:
+    def on_llm_response(_func=None, **_kwargs):
+        if _func is not None:
+            return _func
+
+        def _decorator(func):
+            return func
+
+        return _decorator
+
+    HOOK_LLM_RESPONSE = False
+else:
+    HOOK_LLM_RESPONSE = True
+
+
+def _response_text(response):
+    """从 LLM 响应对象里取纯文本；取不到返回空串，不拿对象 repr 冒充。"""
+    if response is None:
+        return ""
+    if isinstance(response, str):
+        return response.strip()
+    for attr in ("completion_text", "text", "plain_text"):
+        value = getattr(response, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    getter = getattr(response, "get_plain_text", None)
+    if callable(getter):
+        try:
+            return str(getter() or "").strip()
+        except Exception:
+            return ""
+    return ""
+
+# 事件处理器优先级：observe_message(默认 0) 先记录，群读空气在 10 上处理。
+EVENT_PRIORITY_GROUP_AIR = -10
+# 测试桩只定义了 ALL；真实 AstrBot 用 GROUP_MESSAGE。
+_GROUP_MESSAGE = getattr(EventMessageType, "GROUP_MESSAGE", "GroupMessage")
+
 
 
 try:
@@ -227,6 +276,20 @@ class AutonomousSocial(Star):
         except Exception as exc:
             logger.warning(f"[autonomous_social] 观察消息失败: {exc}")
 
+    @event_message_type(_GROUP_MESSAGE, priority=EVENT_PRIORITY_GROUP_AIR)
+    async def group_air_message(self, event: AstrMessageEvent):
+        """v4.4.0：群聊读空气 + 插话（AngelHeart 式事件唤醒）。
+
+        先让 observe 记录消息，再判断这一句要不要自然接；值得接时设置唤醒标记，
+        由 AstrBot 正常回复链路带着人格与 Humanoid 注入生成并发送。
+        """
+        if self._engine is None:
+            return
+        try:
+            await self._engine.group_air_turn(event)
+        except Exception as exc:
+            logger.debug(f"[autonomous_social] 群读空气处理异常: {exc}")
+
     @after_message_sent()
     async def observe_outgoing(self, event: AstrMessageEvent):
         """记下 bot 自己说出去的话。
@@ -242,6 +305,16 @@ class AutonomousSocial(Star):
             await self._engine.note_spoken(event)
         except Exception as exc:
             logger.warning(f"[autonomous_social] 记录已发送消息失败: {exc}")
+
+    @on_llm_response()
+    async def note_generation(self, event: AstrMessageEvent, response):
+        """记录模拟触发后主模型是否生成了回复；不代表真实发送成功。"""
+        if self._engine is None:
+            return
+        try:
+            self._engine.note_generation(event, _response_text(response))
+        except Exception as exc:
+            logger.debug(f"[autonomous_social] 记录模型生成结果失败: {exc}")
 
     async def tidy_outgoing(self, event: AstrMessageEvent):
         """普通对话回复保持原样，不由插件改写。"""

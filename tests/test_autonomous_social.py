@@ -73,6 +73,7 @@ from social import (  # noqa: E402
 )
 from social.config import SocialConfig  # noqa: E402
 from social import engine as engine_mod  # noqa: E402
+from social import speaking_pipeline as speaking_mod  # noqa: E402
 from social.engine import SocialEngine  # noqa: E402
 from social import anchors as anchors_mod  # noqa: E402
 from social import generator as generator_mod  # noqa: E402
@@ -84,6 +85,14 @@ from social.throttle import LogThrottle  # noqa: E402
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+def _engine_source_text():
+    return (
+        Path(engine_mod.__file__).read_text(encoding="utf-8")
+        + "\n"
+        + Path(speaking_mod.__file__).read_text(encoding="utf-8")
+    )
 
 
 # ─── 阻断①：念头天花板低于随机门槛导致自锁 ──────────────────────────
@@ -1645,8 +1654,7 @@ class TestCloserAndGreetingBookkeeping(unittest.TestCase):
 
 class TestCueConsumedOnlyByCueMessages(unittest.TestCase):
     def test_engine_clears_cue_only_for_cue_category(self):
-        src = PLUGIN_ROOT / "social" / "engine.py"
-        text = src.read_text(encoding="utf-8")
+        text = _engine_source_text()
         compact = " ".join(text.split())
         # 只有「因为想起这件事才开口」才消费 cue：category=="cue"，或它的由头就是那条
         # 时间锚点（KIND_CUE）。问候/收场不会命中。
@@ -2646,10 +2654,9 @@ class TestNoFloodToActiveUsers(unittest.TestCase):
         `pending_result=="waiting"` 只在 gate_reason/loop_gate 查，问候/念想/分享
         全绕过了它。这道闸必须落在所有通道的交汇处—`_speak`。
         """
-        src_txt = Path(engine_mod.__file__).read_text(encoding="utf-8")
-        i = src_txt.index("async def _speak")
-        j = src_txt.index("\n    def _why_now", i)
-        body = src_txt[i:j]
+        src_txt = _engine_source_text()
+        i = src_txt.index("async def _speak_inner")
+        body = src_txt[i:]
         self.assertIn("silent_sent", body, "_speak 没有「一直不回就静下来」的闸")
         self.assertIn("pending_result", body, "_speak 没有「上一条还没回」的闸")
         self.assertIn("is_greet", body, "问候应当豁免静默（早/晚安不指望回）")
@@ -2803,9 +2810,10 @@ class TestTierReachesTheModel(unittest.TestCase):
     """模型得知道现在这个人跟她什么关系，否则它没法判断该不该开口。"""
 
     def test_tier_note_is_passed_into_meta(self):
-        src_txt = Path(engine_mod.__file__).read_text(encoding="utf-8")
-        i = src_txt.index("def _speak")
-        body = src_txt[i:src_txt.index("\n    def ", i + 10)]
+        from social import speaking_pipeline
+        src_txt = Path(speaking_pipeline.__file__).read_text(encoding="utf-8")
+        i = src_txt.index("def _speak_inner")
+        body = src_txt[i:]
         self.assertIn("tier_note", body, "模型看不到关系档")
 
     def test_anchor_pick_takes_tier(self):
@@ -2840,7 +2848,7 @@ class TestGreetingDoesNotRequirePeerRef(unittest.TestCase):
 
     @staticmethod
     def _engine():
-        return Path(engine_mod.__file__).read_text(encoding="utf-8")
+        return _engine_source_text()
 
     def test_greet_path_has_no_require_about_peer(self):
         src_txt = self._engine()
@@ -2859,7 +2867,7 @@ class TestVetoDoesNotBurnTheAnchor(unittest.TestCase):
 
     @staticmethod
     def _engine():
-        return Path(engine_mod.__file__).read_text(encoding="utf-8")
+        return _engine_source_text()
 
     def test_veto_branch_has_no_mark_failed(self):
         src_txt = self._engine()
@@ -3016,7 +3024,7 @@ class TestCrossUserCollision(unittest.TestCase):
         self.assertEqual(got, ["较近", "较早"])
 
     def test_engine_does_not_compare_other_recipients(self):
-        src = Path(engine_mod.__file__).read_text(encoding="utf-8")
+        src = _engine_source_text()
         self.assertIn("anchor_used_for(", src)
         self.assertIn("anchor_repeat_cooldown_hours", src)
         self.assertNotIn("_check_cross_user", src)
@@ -3036,7 +3044,7 @@ class TestCrossUserCollision(unittest.TestCase):
                 return {"anchor_repeat_cooldown_hours": 0}.get(key, default)
         cfg = SocialConfig.from_astrbot(_C())
         self.assertEqual(cfg.anchor_repeat_cooldown_hours, 0.0)
-        src = Path(engine_mod.__file__).read_text(encoding="utf-8")
+        src = _engine_source_text()
         self.assertIn("anchor_repeat_cooldown_hours > 0", src, "设 0 时没关掉检查")
 
 
@@ -3530,6 +3538,7 @@ class TestProactivePreview(unittest.TestCase):
 
     def test_preview_returns_text_and_does_not_send(self):
         e = self._engine(ranked=_ranked())
+        e.cfg.simulated_message_enabled = False
         out = _run(e.preview_once("bot1"))
         self.assertIn("预览", out)
         self.assertIn("预览内容", out)
@@ -3565,6 +3574,7 @@ class TestProactivePreview(unittest.TestCase):
     def test_preview_uses_generate_when_gate_off(self):
         """关掉 llm_gate 时走 generate 分支，同样只拿文本不发送。"""
         e = self._engine(ranked=_ranked())
+        e.cfg.simulated_message_enabled = False
         e.cfg.llm_gate = False
         out = _run(e.preview_once("bot1"))
         self.assertIn("预览内容", out)

@@ -321,7 +321,11 @@ class PreviewTextTest(unittest.TestCase):
 
 class GateUsesLiveCardsOnlyTest(unittest.TestCase):
     def test_send_gate_and_fact_check_filter_background(self) -> None:
-        src = (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+        src = (
+            (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+            + "\n"
+            + (PLUGIN_ROOT / "social" / "speaking_pipeline.py").read_text(encoding="utf-8")
+        )
         self.assertIn("_cards_live = [", src)
         self.assertIn("cards=_cards_live", src)
         self.assertIn("event_facts(_cards_live", src)

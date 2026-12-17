@@ -145,7 +145,11 @@ class PrefixContractTest(unittest.TestCase):
 
 class SourceWiringTest(unittest.TestCase):
     def test_engine_uses_the_helper_and_drops_the_old_wording(self):
-        src = (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+        src = (
+            (PLUGIN_ROOT / "social" / "engine.py").read_text(encoding="utf-8")
+            + "\n"
+            + (PLUGIN_ROOT / "social" / "speaking_pipeline.py").read_text(encoding="utf-8")
+        )
         self.assertIn("note = self._llm_unavailable_note(bid)", src)
         self.assertNotIn("provider 取不到），本轮未发送", src, "旧文案不该再出现在发送路径上")
         self.assertIn('_INFRA_NOTES = ("LLM 不可用"', src)
