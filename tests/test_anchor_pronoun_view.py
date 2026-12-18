@@ -3,7 +3,7 @@
 import unittest
 
 from social import anchors
-from tests import test_autonomous_social as fixtures
+from tests import test_proactive_social as fixtures
 
 NOW = 1_700_000_000.0
 RAW = "我明天面试你帮我看看"

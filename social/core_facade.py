@@ -141,7 +141,7 @@ def capabilities(facade: Any) -> List[str]:
     try:
         raw = facade.capabilities()
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 门面 capabilities 失败: {exc}")
+        logger.debug(f"[proactive_social] 门面 capabilities 失败: {exc}")
         return []
     if not isinstance(raw, (list, tuple, set)):
         return []
@@ -307,7 +307,7 @@ def find_core_facade(context: Any = None, *, force: bool = False) -> Optional[An
             }
         )
         logger.debug(
-            "[autonomous_social] Core 门面已失效（is_current/role_ids 探测失败），"
+            "[proactive_social] Core 门面已失效（is_current/role_ids 探测失败），"
             "清缓存后重新查找"
         )
     now = time.monotonic()
@@ -354,7 +354,7 @@ def find_core_facade(context: Any = None, *, force: bool = False) -> Optional[An
                 if facade is not None:
                     return _remember(facade)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] get_registered_star 查 Core 失败: {exc}")
+            logger.debug(f"[proactive_social] get_registered_star 查 Core 失败: {exc}")
 
     if callable(get_all_stars):
         try:
@@ -363,7 +363,7 @@ def find_core_facade(context: Any = None, *, force: bool = False) -> Optional[An
                 if facade is not None:
                     return _remember(facade)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] get_all_stars 查 Core 失败: {exc}")
+            logger.debug(f"[proactive_social] get_all_stars 查 Core 失败: {exc}")
 
     if not _CACHE.get("reason"):
         _CACHE["reason"] = "宿主注册表里没有 Humanoid Core / Pro（没装），或它还没加载完"
@@ -381,7 +381,7 @@ def _remember(facade: Any) -> Any:
         version = facade.api_version()
         caps = ", ".join(facade.capabilities() or [])
         logger.info(
-            f"[autonomous_social] 已接上 Humanoid Core 门面 v{version}"
+            f"[proactive_social] 已接上 Humanoid Core 门面 v{version}"
             f"（能力：{caps}）；主动消息将优先读取已确认角色的 Core 上下文"
         )
     except Exception:
@@ -434,7 +434,7 @@ def clock(facade: Any, role_id: str) -> Dict[str, Any]:
         out = facade.clock(str(role_id))
         return out if isinstance(out, dict) else {}
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 门面 clock 失败: {exc}")
+        logger.debug(f"[proactive_social] 门面 clock 失败: {exc}")
         return {}
 
 
@@ -452,7 +452,7 @@ def intimacy(facade: Any, role_id: str, user_id: str) -> Dict[str, Any]:
     try:
         data = fn(str(role_id or ""), str(user_id or ""))
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 门面 intimacy 失败: {exc}")
+        logger.debug(f"[proactive_social] 门面 intimacy 失败: {exc}")
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -485,11 +485,11 @@ def brief(facade: Any, role_id: str, user_id: str = "", *, task: str = "chat",
             last_exc = exc
             continue
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 门面 brief 失败: {exc}")
+            logger.debug(f"[proactive_social] 门面 brief 失败: {exc}")
             return None
         return out if isinstance(out, dict) else None
     if last_exc is not None:
-        logger.debug(f"[autonomous_social] 门面 brief 签名不兼容（已逐级降级）: {last_exc}")
+        logger.debug(f"[proactive_social] 门面 brief 签名不兼容（已逐级降级）: {last_exc}")
     return None
 
 

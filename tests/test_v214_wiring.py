@@ -2,7 +2,7 @@
 """v2.1.4 engine 接线测试：证据卡、四道发前闸、先规划后写作（task-14）。
 
 只测 engine 这一层：generator / core / 状态全用假对象，所以容器里（没有 astrbot、
-没有 Core 包）也能跑。为什么值得单独建文件而不是塞进 test_autonomous_social.py：
+没有 Core 包）也能跑。为什么值得单独建文件而不是塞进 test_proactive_social.py：
 这组用例验的是「接线是否真的接上了」——包括方法顺序、CRLF、退回老路的路径——
 和老测试验的业务规则不是一类东西，混在一起以后没人敢删。
 """
@@ -22,7 +22,7 @@ _HERE = Path(__file__).resolve().parent
 if (_HERE.parent / "_conf_schema.json").is_file():
     PLUGIN_ROOT = _HERE.parent
 else:
-    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_autonomous_social"
+    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_proactive_social"
 
 
 def _install_stub():

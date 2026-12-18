@@ -28,14 +28,14 @@ def _install_stub() -> None:
         return
 
     class _FakeMessageChain:
-        """与 tests/test_autonomous_social.py 的桩保持一致：谁先 import 都得能用。"""
+        """与 tests/test_proactive_social.py 的桩保持一致：谁先 import 都得能用。"""
 
         def message(self, text):
             return ("chain", text)
 
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_v218_gap_jitter_test")
+    api.logger = logging.getLogger("proactive_social_v218_gap_jitter_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = _FakeMessageChain
     api.event = event

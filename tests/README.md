@@ -23,7 +23,7 @@ python -m pytest tests -q
 python -m pytest tests/test_v1282_llm_circuit.py -q
 
 # 按名字筛单条
-python -m pytest tests/test_autonomous_social.py -q -k "括号"
+python -m pytest tests/test_proactive_social.py -q -k "括号"
 ```
 
 ## 常见问题

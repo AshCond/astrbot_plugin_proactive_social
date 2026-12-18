@@ -18,7 +18,7 @@ if str(_ROOT) not in sys.path:
 if "astrbot" not in sys.modules:
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_test")
+    api.logger = logging.getLogger("proactive_social_test")
     event_mod = types.ModuleType("astrbot.api.event")
     event_mod.MessageChain = type("MessageChain", (), {})
     api.event = event_mod
@@ -104,7 +104,7 @@ class LoggingGovernanceTest(unittest.TestCase):
         with self.assertLogs(level="DEBUG") as caught:
             _log_suppressed("rhythm_gate", ValueError("boom"), bid="b1", uid="u1")
         joined = "\n".join(caught.output)
-        self.assertIn("[autonomous_social][speak:rhythm_gate]", joined)
+        self.assertIn("[proactive_social][speak:rhythm_gate]", joined)
         self.assertIn("ValueError: boom", joined)
         self.assertIn("bid=b1 uid=u1", joined)
 

@@ -1,4 +1,4 @@
-# 自主拟人伴侣
+# 主动社交
 
 > **她有自己的生活和冲动。想说就说，不需要你先开口。**
 
@@ -10,7 +10,7 @@
 ![platform](https://img.shields.io/badge/platform-QQ%20%7C%20AstrBot-2ea44f?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square)
 
-<sub>作者 **娜莉灵** · 显示名 **自主拟人伴侣** · 插件 ID `astrbot_plugin_autonomous_social`（为兼容已安装用户与 Core 联动发现保持不变）</sub>
+<sub>作者 **娜莉灵** · 显示名 **主动社交** · 插件 ID `astrbot_plugin_proactive_social`</sub>
 <sub>运行要求：**AstrBot >4.27.5** · Python 3.10+</sub>
 
 ---
@@ -480,7 +480,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 ## 数据与边界
 
-- **状态文件**：`data/plugin_data/astrbot_plugin_autonomous_social/state.json`
+- **状态文件**：`data/plugin_data/astrbot_plugin_proactive_social/state.json`
 - **存什么**：互动记录、话题关键词、时间锚点、念头与节奏、发送记录。私聊状态按真实账号、精确平台实例、用户 UID 和 AstrBot 人格分开，不再把相同 UID 或相同人格当成跨账号通用身份。
 - **正文存不存**：**保存私聊正文**（`store_message_text`，默认开），关掉只记结构不记原文
 - **保留多久**：**记录保留多少天**（`user_retention_days`，默认 30 天，0 = 永不清理）
@@ -501,7 +501,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 - **数据不用迁移**：`state.json` 的结构与路径都没变，配置、互动记录、话题、念头与发送记录会原样继续；若状态无法读取，插件会保留原文件并暂停覆盖写入。
 - **安装方式不变**：AstrBot 插件页 → 本地安装，上传新 zip；或覆盖插件目录后重载。卸载时**不要勾**「删除配置」「删除数据」，否则配置与状态会被一并清掉。
-- **显示名变了**：面板里显示「自主拟人伴侣」，插件 ID 仍是 `astrbot_plugin_autonomous_social`，数据目录与 Core 的联动发现都不受影响。
+- **显示名**：面板里显示「主动社交」，插件 ID 为 `astrbot_plugin_proactive_social`。
 - **最低版本变了**：从 2.0.0 起要求 AstrBot **4.24.2** 及以上。
 - **默认模型行为变了**：不再自带作者的私有模型 ID，默认跟随当前会话的模型；想指定专用模型就填 **主动消息专用模型**（`proactive_provider_ids`）。
 
@@ -509,7 +509,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md) · 仓库 [AshCond/astrbot_plugin_autonomous_social](https://github.com/AshCond/astrbot_plugin_autonomous_social)
+见 [CHANGELOG.md](CHANGELOG.md) · 仓库 [AshCond/astrbot_plugin_proactive_social](https://github.com/AshCond/astrbot_plugin_proactive_social)
 
 ---
 
@@ -519,7 +519,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 反馈渠道：
 
-- GitHub Issues：https://github.com/AshCond/astrbot_plugin_autonomous_social/issues
+- GitHub Issues：https://github.com/AshCond/astrbot_plugin_proactive_social/issues
 - AstrBot 插件市场评论区
 
 ---

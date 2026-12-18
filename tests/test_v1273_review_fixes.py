@@ -17,12 +17,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-# ─── 路径与最小 astrbot 桩（与 test_autonomous_social.py 同款，幂等） ───
+# ─── 路径与最小 astrbot 桩（与 test_proactive_social.py 同款，幂等） ───
 _HERE = Path(__file__).resolve().parent
 if (_HERE.parent / "_conf_schema.json").is_file():
     PLUGIN_ROOT = _HERE.parent
 else:
-    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_autonomous_social"
+    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_proactive_social"
 
 
 class _FakeMessageChain:
@@ -35,7 +35,7 @@ def _install_stub() -> None:
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_test")
+    api.logger = logging.getLogger("proactive_social_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = _FakeMessageChain
     api.event = event
@@ -1648,7 +1648,7 @@ class InputStateReportFailureTest(unittest.IsolatedAsyncioTestCase):
         notifier = InputStateNotifier(
             context=None,
             config_provider=lambda: None,
-            logger=logging.getLogger("autonomous_social_test"),
+            logger=logging.getLogger("proactive_social_test"),
             interval=0.01,
             timeout=5.0,
         )
@@ -1666,7 +1666,7 @@ class InputStateReportFailureTest(unittest.IsolatedAsyncioTestCase):
         notifier = InputStateNotifier(
             context=None,
             config_provider=lambda: None,
-            logger=logging.getLogger("autonomous_social_test"),
+            logger=logging.getLogger("proactive_social_test"),
         )
         self.assertFalse(await notifier._report(self._Api(), "1"))
 

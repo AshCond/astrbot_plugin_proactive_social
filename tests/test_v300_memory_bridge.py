@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parent.parent
 if not (_ROOT / "_conf_schema.json").is_file():
-    _ROOT = _ROOT / "astrbot_plugin_autonomous_social"
+    _ROOT = _ROOT / "astrbot_plugin_proactive_social"
 if "astrbot.api" not in sys.modules:
     astrbot = sys.modules.setdefault("astrbot", types.ModuleType("astrbot"))
     api = types.ModuleType("astrbot.api")

@@ -58,7 +58,7 @@ from .engine import (
 def _log_suppressed(stage: str, exc: Exception, *, bid: str = "", uid: str = "") -> None:
     """闸门/诊断失败被兜底放行时留下具名 debug 线索，不改变判定结果。"""
     logger.debug(
-        f"[autonomous_social][speak:{stage}] {type(exc).__name__}: {exc}"
+        f"[proactive_social][speak:{stage}] {type(exc).__name__}: {exc}"
         f" bid={bid} uid={uid}"
     )
 
@@ -157,7 +157,7 @@ async def _speak_simulated(
     try:
         await open_items.review_pending(self, umo, u, now)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 未完话头复核失败: {exc}")
+        logger.debug(f"[proactive_social] 未完话头复核失败: {exc}")
     thought = thoughts.build_thought(
         self, bid=bid, uid=uid, u=u, u_copy=u_copy, brief=brief,
         core_context=core_context, now=now, preset=preset,
@@ -180,7 +180,7 @@ async def _speak_simulated(
     try:
         _sim_violations = self.mind.check_text(bid, uid, u, message_text, now=now)
     except Exception as exc:
-        logger.warning(f"[autonomous_social] 模拟触发内容确定性检查失败: {type(exc).__name__}: {exc}")
+        logger.warning(f"[proactive_social] 模拟触发内容确定性检查失败: {type(exc).__name__}: {exc}")
         _sim_violations = []
     if _sim_violations:
         return _gate_blocked(
@@ -235,7 +235,7 @@ async def _speak_simulated(
         }
         self.state.mark_dirty()
     except Exception as exc:
-        logger.warning(f"[autonomous_social] 模拟触发待确认标记写入失败: {type(exc).__name__}: {exc}")
+        logger.warning(f"[proactive_social] 模拟触发待确认标记写入失败: {type(exc).__name__}: {exc}")
     ok, err = await simulated_message.deliver(
         getattr(self, "context", None),
         umo=umo, text=message_text, bot_id=bid, uid=uid,
@@ -255,7 +255,7 @@ async def _speak_simulated(
                     self._hourly_refund(bid, uid)
                     self.state.mark_dirty()
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 模拟投递失败回滚异常: {type(exc).__name__}: {exc}")
+            logger.warning(f"[proactive_social] 模拟投递失败回滚异常: {type(exc).__name__}: {exc}")
         return _gate_blocked(
             self,
             "simulated_delivery_uncertain" if uncertain else "simulated_delivery_failed",
@@ -270,14 +270,14 @@ async def _speak_simulated(
             _pending["injected_at"] = now
             _pending["expires_at"] = now + SIM_PENDING_TIMEOUT_SECONDS
     except Exception as exc:
-        logger.warning(f"[autonomous_social] 模拟触发状态写入失败: {type(exc).__name__}: {exc}")
+        logger.warning(f"[proactive_social] 模拟触发状态写入失败: {type(exc).__name__}: {exc}")
     # 触发已进队列；真正发出去由出站钩子记账（正文是模型真正说的那句）。
     try:
         if open_row:
             open_items.mark_surfaced(u, str(open_row.get("id") or ""), now)
         self.state.mark_dirty()
     except Exception as exc:
-        logger.warning(f"[autonomous_social] 模拟触发落盘失败: {type(exc).__name__}: {exc}")
+        logger.warning(f"[proactive_social] 模拟触发落盘失败: {type(exc).__name__}: {exc}")
     self._m["sim_triggered_total"] = int(self._m.get("sim_triggered_total", 0)) + 1
     self._m["last_sim_trigger"] = now
     self._note_decision(str(uid), f"已触发正常回复链路（模拟用户消息）：{thought.summary}")
@@ -317,7 +317,7 @@ async def _speak(
             try:
                 await self.input_state.stop(umo)
             except Exception as exc:  # pragma: no cover - 纯装饰
-                logger.debug(f"[autonomous_social] 停输入状态失败: {exc}")
+                logger.debug(f"[proactive_social] 停输入状态失败: {exc}")
 
 
 async def _speak_inner(
@@ -413,7 +413,7 @@ async def _speak_inner(
     # 这道硬闸（能量与睡眠/安静同属「她现在不适合开口」）。
     _sc_waive_energy = _sc and SocialEngine._special_care_ignore_quiet_on(self)
     if energy < self.cfg.gate_energy_floor and not _sc_waive_energy:
-        logger.debug(f"[autonomous_social] 没发（{uid}）：她太累了（精力 {energy:.0f}）")
+        logger.debug(f"[proactive_social] 没发（{uid}）：她太累了（精力 {energy:.0f}）")
         return _gate_blocked(self, 
             "too_tired",
             f"她太累了（精力 {energy:.0f}，坐不住也不想说话）",
@@ -428,7 +428,7 @@ async def _speak_inner(
     if not _sc_waive_energy:
         _q_here, _q_why = SocialEngine._quiet_state(self, bid, now)
         if _q_here:
-            logger.debug(f"[autonomous_social] 没发（{uid}）：{_q_why}")
+            logger.debug(f"[proactive_social] 没发（{uid}）：{_q_why}")
             return _gate_blocked(self, 
                 "quiet_hours",
                 f"现在是安静时段（{_q_why}），不打扰",
@@ -687,7 +687,7 @@ async def _speak_inner(
         if core_root:
             user_core = SocialEngine._core_snapshot(self, bid, uid, root=core_root)
     except Exception as e:
-        logger.debug(f"[autonomous_social] 加载用户 {uid} Core 快照失败: {e}")
+        logger.debug(f"[proactive_social] 加载用户 {uid} Core 快照失败: {e}")
 
     u_copy = dict(u)
     affection = user_core.get("affection") if user_core else None
@@ -751,7 +751,7 @@ async def _speak_inner(
     try:
         _brief_lines = SocialEngine._brief_context_lines(brief)
     except Exception as e:
-        logger.debug(f"[autonomous_social] 组装 brief 背景行失败: {e}")
+        logger.debug(f"[proactive_social] 组装 brief 背景行失败: {e}")
         _brief_lines = ""
     if _brief_lines:
         core_context = _brief_lines
@@ -761,7 +761,7 @@ async def _speak_inner(
         if _mind_line:
             core_context = f"{core_context}\n{_mind_line}" if core_context else _mind_line
     except Exception as _mind_exc:
-        logger.debug(f"[autonomous_social] 心智背景行生成失败: {_mind_exc}")
+        logger.debug(f"[proactive_social] 心智背景行生成失败: {_mind_exc}")
 
 
     # 会话库只提供用户与正常聊天历史；主动消息留在插件账本里，合并后
@@ -887,7 +887,7 @@ async def _speak_inner(
     try:
         await self.input_state.start(umo, uid)
     except Exception as exc:  # pragma: no cover - 纯装饰
-        logger.debug(f"[autonomous_social] 启动输入状态失败: {exc}")
+        logger.debug(f"[proactive_social] 启动输入状态失败: {exc}")
     parts: Optional[List[str]] = None
     veto_note = ""
     # 承诺只从 decide 的结构化输出里取（generate 路径没有那行 >），所以两条分支
@@ -953,7 +953,7 @@ async def _speak_inner(
             _checkin = SocialEngine._silence_checkin_text(self, u, now)
         except Exception as exc:
             _checkin = ""
-            logger.debug(f"[autonomous_social] 沉默回访判定失败: {exc}")
+            logger.debug(f"[proactive_social] 沉默回访判定失败: {exc}")
         if _checkin:
             parts = [_checkin]
             try:
@@ -963,7 +963,7 @@ async def _speak_inner(
                 u["silence_checkin_at"] = now
                 self.state.mark_dirty()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 沉默回访落盘失败: {exc}")
+                logger.debug(f"[proactive_social] 沉默回访落盘失败: {exc}")
             self._m["silence_checkin"] = int(self._m.get("silence_checkin", 0)) + 1
             # v4.3.7：全局节流记账（下一次固定句要等 GLOBAL_GAP_DAYS 天）
             self._m["silence_checkin_global_at"] = now
@@ -990,7 +990,7 @@ async def _speak_inner(
             decision, _cards = None, []
             if throttle.allow(f"speak.decide.{bid}"):
                 logger.warning(
-                    f"[autonomous_social] LLM 调用失败（provider 取到了但请求挂了）: {type(e).__name__}: {e}"
+                    f"[proactive_social] LLM 调用失败（provider 取到了但请求挂了）: {type(e).__name__}: {e}"
                     + throttle.summary(f"speak.decide.{bid}")
                 )
         raw_generated = str(getattr(decision, "raw_text", "") or "")
@@ -1007,7 +1007,7 @@ async def _speak_inner(
                     u, "llm_unavailable", note, now=self._time()
                 )
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 基础设施保留写入失败: {exc}")
+                logger.debug(f"[proactive_social] 基础设施保留写入失败: {exc}")
             return _gate_blocked(self, "llm_unavailable", note)
         if not decision.send:
             self._m["last_failure"] = f"[{bid}] 模型说现在不该说：{decision.why_not[:40]}"
@@ -1086,7 +1086,7 @@ async def _speak_inner(
                     )
                 except Exception as exc:
                     _ov_parts = None
-                    logger.warning(f"[autonomous_social] 否决后重写失败: {exc}")
+                    logger.warning(f"[proactive_social] 否决后重写失败: {exc}")
                 if _ov_parts:
                     parts = list(_ov_parts)
                     self._m["veto_overridden"] = int(self._m.get("veto_overridden", 0)) + 1
@@ -1140,7 +1140,7 @@ async def _speak_inner(
         except Exception as e:
             if throttle.allow(f"speak.generate.{bid}"):
                 logger.warning(
-                    f"[autonomous_social] 生成消息失败: {e}"
+                    f"[proactive_social] 生成消息失败: {e}"
                     + throttle.summary(f"speak.generate.{bid}")
                 )
         if not parts:
@@ -1234,15 +1234,15 @@ async def _speak_inner(
             )
         except Exception as exc:
             logger.warning(
-                f"[autonomous_social][{bid}] 重写抛错（{code}）: "
+                f"[proactive_social][{bid}] 重写抛错（{code}）: "
                 f"{type(exc).__name__}: {exc}"
             )
             return False
         if _new_decision is None:
-            logger.info(f"[autonomous_social][{bid}] 重写时模型不可用（{code}）")
+            logger.info(f"[proactive_social][{bid}] 重写时模型不可用（{code}）")
             return False
         if not getattr(_new_decision, "send", False):
-            logger.debug(f"[autonomous_social][{bid}] 重写后模型自己决定不发（{code}）")
+            logger.debug(f"[proactive_social][{bid}] 重写后模型自己决定不发（{code}）")
             return False
         _new_parts = [
             str(_p) for _p in (getattr(_new_decision, "parts", None) or [])
@@ -1260,16 +1260,16 @@ async def _speak_inner(
                 "code": str(code or ""),
             }
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 本轮重写计数失败: {exc}")
+            logger.debug(f"[proactive_social] 本轮重写计数失败: {exc}")
         try:
             self.state.note_remedy(
                 u, attempts=_remedy_used, code=code,
                 detail=str(detail or ""), now=self._time(),
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 重写记录写入失败: {exc}")
+            logger.debug(f"[proactive_social] 重写记录写入失败: {exc}")
         logger.info(
-            f"[autonomous_social][{bid}] 被拦后重写第 {_remedy_used} 次（{code}）"
+            f"[proactive_social][{bid}] 被拦后重写第 {_remedy_used} 次（{code}）"
         )
         return True
 
@@ -1290,7 +1290,7 @@ async def _speak_inner(
             )
         parts = _pre.parts
     except Exception as _mind_exc:
-        logger.debug(f"[autonomous_social] 发送前心理流水线失败（按原稿）: {_mind_exc}")
+        logger.debug(f"[proactive_social] 发送前心理流水线失败（按原稿）: {_mind_exc}")
 
     while True:
         ok, why = verify_hard_safety(parts[0])
@@ -1326,7 +1326,7 @@ async def _speak_inner(
             self._m["rule_total"] = int(self._m.get("rule_total", 0)) + 1
             if throttle.allow("verify.rejected", window=1800.0):
                 logger.info(
-                    f"[autonomous_social][{bid}] 验收不过，未发送：{why}｜"
+                    f"[proactive_social][{bid}] 验收不过，未发送：{why}｜"
                     f"原文：{(raw_generated or parts[0])[:120]!r}"
                     + throttle.summary("verify.rejected")
                 )
@@ -1387,7 +1387,7 @@ async def _speak_inner(
             self._m["rule_total"] = int(self._m.get("rule_total", 0)) + 1
             if throttle.allow("verify.rejected", window=1800.0):
                 logger.info(
-                    f"[autonomous_social][{bid}] 后续段验收不过，未发送：{seg_why}｜"
+                    f"[proactive_social][{bid}] 后续段验收不过，未发送：{seg_why}｜"
                     f"原文：{str(bad_seg)[:120]!r}" + throttle.summary("verify.rejected")
                 )
             u["last_rejected"] = seg_why
@@ -1421,13 +1421,13 @@ async def _speak_inner(
                         {"state": "accepted", "text": str(_row.get("text") or ""), "ts": _ts}
                     )
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 在途消息收集失败，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 在途消息收集失败，停止发送: {exc}")
             return _gate_blocked(self, "duplicate_gate_unavailable", "无法确认是否会重复发送")
         if not _cards:
             try:
                 _cards = await SocialEngine._evidence_cards(self, bid, uid=uid, at=now)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 最终事实闸取卡失败（按空卡核验）: {exc}")
+                logger.debug(f"[proactive_social] 最终事实闸取卡失败（按空卡核验）: {exc}")
                 _cards = []
         # v3.0.6：过期卡只当背景，不能当证据。证据闸与「她声称做过、
         # 但没有出处的事」的核对都只认未过期的卡——否则模型引用一句
@@ -1448,7 +1448,7 @@ async def _speak_inner(
                 at=_gate_now,
             )
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 发前闸判定失败，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 发前闸判定失败，停止发送: {exc}")
             _gate_code, _gate_detail = "send_gate_unavailable", "发送安全检查暂时不可用"
         if _gate_code:
             _gate_cn = {
@@ -1536,7 +1536,7 @@ async def _speak_inner(
             # 这里，代价只是一次 LLM——比压死念头便宜。
             if throttle.allow(f"send.local_skip.{bid or '-'}"):
                 logger.debug(
-                    f"[autonomous_social] 本轮不发送（本地闸，不算失败）：{err}"
+                    f"[proactive_social] 本轮不发送（本地闸，不算失败）：{err}"
                     + throttle.summary(f"send.local_skip.{bid or '-'}")
                 )
             return _gate_blocked(self, 
@@ -1600,7 +1600,7 @@ async def _speak_inner(
                 )
                 if throttle.allow(f"send.dead.{bid}.{uid}"):
                     logger.warning(
-                        f"[autonomous_social] {uid}（bid={bid}, umo={umo}）平台报告"
+                        f"[proactive_social] {uid}（bid={bid}, umo={umo}）平台报告"
                         f"目标已不存在（非好友/已被移出群聊），**永久丢弃**"
                         f"（对方先说话才恢复）：{err}"
                         + throttle.summary(f"send.dead.{bid}.{uid}")
@@ -1620,12 +1620,12 @@ async def _speak_inner(
             )
             if throttle.allow(f"send.blocked.{bid}.{uid}"):
                 logger.warning(
-                    f"[autonomous_social] {uid}（bid={bid}, umo={umo}）平台报告发不到这个人，"
+                    f"[proactive_social] {uid}（bid={bid}, umo={umo}）平台报告发不到这个人，"
                     f"隔离 {SEND_BLOCK_HOURS}h：{err}" + throttle.summary(f"send.blocked.{bid}.{uid}")
                 )
         elif self._platform_problem(err) and throttle.allow(f"send.platform.{bid}"):
             logger.warning(
-                f"[autonomous_social] {uid} 发送失败但原因在平台侧（不隔离该用户）：{err}"
+                f"[proactive_social] {uid} 发送失败但原因在平台侧（不隔离该用户）：{err}"
                 + throttle.summary(f"send.platform.{bid}")
             )
         return _gate_blocked(self, 
@@ -1646,7 +1646,7 @@ async def _speak_inner(
         try:
             self.state.clear_infra_hold(u)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 基础设施保留清除失败: {exc}")
+            logger.debug(f"[proactive_social] 基础设施保留清除失败: {exc}")
         # 「你有多长时间没回我」——记下来，写进运行指标，主人一眼能看到
         try:
             u["reply_gap_hours"] = round(
@@ -1814,7 +1814,7 @@ async def _speak_inner(
     except Exception as _acct_exc:
         if throttle.allow(f"speak.account.{bid}"):
             logger.warning(
-                f"[autonomous_social] 发送成功但记账失败（消息已送达，不回退额度）: {_acct_exc}"
+                f"[proactive_social] 发送成功但记账失败（消息已送达，不回退额度）: {_acct_exc}"
                 + throttle.summary(f"speak.account.{bid}")
             )
     self.signals.note_proactive(uid, sent_ts, bid, text=segments[0])

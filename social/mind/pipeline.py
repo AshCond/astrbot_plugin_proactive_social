@@ -269,7 +269,7 @@ class MindPipeline:
         try:
             users = list(self._engine.state.iter_users())
         except Exception as exc:
-            logger.debug(f"[autonomous_social][mind:tick_iter_users] {type(exc).__name__}: {exc}")
+            logger.debug(f"[proactive_social][mind:tick_iter_users] {type(exc).__name__}: {exc}")
             return []
         for bid, _platform, uid, user in users:
             if not isinstance(user, dict):
@@ -286,7 +286,7 @@ class MindPipeline:
                 result = fsm.tick(user, moment, rng=random.Random(f"{bid}:{uid}:{int(moment)}"), limit=limit)
             except Exception as exc:
                 logger.debug(
-                    f"[autonomous_social][mind:tick_user] {type(exc).__name__}: {exc}"
+                    f"[proactive_social][mind:tick_user] {type(exc).__name__}: {exc}"
                     f" bid={bid} uid={uid}"
                 )
                 continue
@@ -302,7 +302,7 @@ class MindPipeline:
                     mark()
             except Exception as exc:
                 logger.debug(
-                    f"[autonomous_social][mind:tick] mark_dirty 失败: "
+                    f"[proactive_social][mind:tick] mark_dirty 失败: "
                     f"{type(exc).__name__}: {exc}"
                 )
         return fired

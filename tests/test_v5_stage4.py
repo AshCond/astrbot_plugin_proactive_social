@@ -15,7 +15,7 @@ if str(_ROOT) not in sys.path:
 if "astrbot" not in sys.modules:
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_stage4_test")
+    api.logger = logging.getLogger("proactive_social_stage4_test")
     astrbot.api = api
     sys.modules.update({"astrbot": astrbot, "astrbot.api": api})
 

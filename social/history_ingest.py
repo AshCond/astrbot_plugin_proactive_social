@@ -532,7 +532,7 @@ def normalize_seed_entries(raw: Any, default_platform: str) -> List[Tuple[str, s
             continue
         if msg_type not in _PRIVATE_TYPES:
             logger.warning(
-                f"[autonomous_social] seed_users 里的 {s!r} 不是私聊会话（类型 {msg_type!r}），"
+                f"[proactive_social] seed_users 里的 {s!r} 不是私聊会话（类型 {msg_type!r}），"
                 "已忽略：群/频道不能当「一个人」来主动私聊，群聊侧请用 group_* 开关"
             )
             continue

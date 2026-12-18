@@ -11,7 +11,7 @@ from unittest.mock import patch
 # 定向跑本文件不依赖 AstrBot 安装；也不占用全套测试的宿主 stub。
 if "astrbot" not in sys.modules:
     _api = types.ModuleType("astrbot.api")
-    _api.logger = logging.getLogger("autonomous_social_v300_core_route_test")
+    _api.logger = logging.getLogger("proactive_social_v300_core_route_test")
     _bot = types.ModuleType("astrbot")
     _bot.api = _api
     sys.modules.update({"astrbot": _bot, "astrbot.api": _api})

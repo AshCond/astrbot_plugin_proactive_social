@@ -134,7 +134,7 @@ async def maybe_interject(engine, event) -> bool:
     try:
         group_ctx = engine._build_group_ctx(bid, gid, group)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 群插话上下文构建失败: {exc}")
+        logger.debug(f"[proactive_social] 群插话上下文构建失败: {exc}")
         return False
     try:
         group_ctx = dict(group_ctx or {})
@@ -164,7 +164,7 @@ async def maybe_interject(engine, event) -> bool:
             clock_offset=engine._clock_offset_for(bid),
         )
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 群插话判定失败: {exc}")
+        logger.debug(f"[proactive_social] 群插话判定失败: {exc}")
         return False
     if not isinstance(decision, dict) or not decision.get("reply"):
         group["group_air_obs"] = obs_mod.note_skip(obs, str((decision or {}).get("why") or "安静听着"), now)

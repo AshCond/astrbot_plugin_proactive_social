@@ -244,7 +244,7 @@ async def group_air_turn(self, event: Any) -> bool:
     try:
         return await group_air.maybe_interject(self, event)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 群读空气处理失败: {exc}")
+        logger.debug(f"[proactive_social] 群读空气处理失败: {exc}")
         return False
 
 
@@ -328,7 +328,7 @@ def _hourly_take(
             self._hourly.setdefault(bid, []).append(now)
         except Exception as exc:
             # P3-14：每小时发送配额记账失败会让安全闸失效，至少留痕（罕见，不打节流）。
-            logger.debug(f"[autonomous_social] 记录发送配额失败: {exc}")
+            logger.debug(f"[proactive_social] 记录发送配额失败: {exc}")
     if not uid:
         return
     user_cap = SocialEngine._special_care_hour_cap(
@@ -340,7 +340,7 @@ def _hourly_take(
         self._hourly_user.setdefault((bid, uid), []).append(now)
     except Exception as exc:
         # 同上：按人窗口记账失败只影响名单额度，不该挡住这次发送。
-        logger.debug(f"[autonomous_social] 记录特别关心配额失败: {exc}")
+        logger.debug(f"[proactive_social] 记录特别关心配额失败: {exc}")
 
 
 def _hourly_reserve(

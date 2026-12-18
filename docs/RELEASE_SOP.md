@@ -1,4 +1,4 @@
-# 发版 SOP checklist（autonomous_social）
+# 发版 SOP checklist（proactive_social）
 
 送检报告 v2.2.51 第七节「方向七」的落地：把发版从靠记忆变成逐条勾选。
 每次发版按顺序做完，缺一项都不许打包。

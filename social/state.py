@@ -1795,7 +1795,7 @@ class SocialState:
         # 状态页/排障要知道「为什么这次没加载上」，所以错误原文要留着
         if throttle.allow("state.load_deferred", window=600.0):
             logger.error(
-                "[autonomous_social] 状态文件读取被占用，本次未加载"
+                "[proactive_social] 状态文件读取被占用，本次未加载"
                 f"（{self._load_error}）；原文件保持不动，稍后自动重试。"
                 f"路径：{self.path}"
                 + throttle.summary("state.load_deferred")
@@ -1822,11 +1822,11 @@ class SocialState:
             return False
         if discarded:
             logger.warning(
-                "[autonomous_social] 状态文件已恢复读取，但占用期间在内存里记下的"
+                "[proactive_social] 状态文件已恢复读取，但占用期间在内存里记下的"
                 f"改动（还没落盘）已被磁盘上的旧内容替换，无法合并。路径：{self.path}"
             )
         logger.info(
-            "[autonomous_social] 状态文件已恢复读取（之前被占用），"
+            "[proactive_social] 状态文件已恢复读取（之前被占用），"
             f"本次重试加载成功：{self.path}"
         )
         return True
@@ -1966,11 +1966,11 @@ class SocialState:
                 self.mark_dirty()
             if moved:
                 logger.info(
-                    f"[autonomous_social] 已把 {moved} 条被拆开的同账号记录合并回去"
+                    f"[proactive_social] 已把 {moved} 条被拆开的同账号记录合并回去"
                     "（WebChat 每个会话 UUID 曾被当成一个新人）"
                 )
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 合并同账号身份失败（不影响运行）: {exc}")
+            logger.warning(f"[proactive_social] 合并同账号身份失败（不影响运行）: {exc}")
 
     @staticmethod
     def _merge_user(target: Dict[str, Any], other: Dict[str, Any]) -> None:
@@ -2072,7 +2072,7 @@ class SocialState:
             )
         except Exception as exc:
             logger.warning(
-                f"[autonomous_social] 清洗历史正文失败（不影响运行）: {exc}"
+                f"[proactive_social] 清洗历史正文失败（不影响运行）: {exc}"
             )
             return
         self.data["_sanitized_v1"] = True
@@ -2081,14 +2081,14 @@ class SocialState:
             self.data["_sanitized_users"] = int(self.data.get("_sanitized_users", 0)) + touched
             self.mark_dirty()
             logger.info(
-                f"[autonomous_social] 已清洗 {touched} 个用户的正文："
+                f"[proactive_social] 已清洗 {touched} 个用户的正文："
                 "剥掉了混进聊天记录里的框架注入内容（Humanoid Core 身体事实块、"
                 "<system_reminder>）"
             )
 
     def _fail_load(self, reason: str) -> None:
         """读取或校验失败：保留原文件、记录原因并上闸门；内存留空壳且不标脏。"""
-        logger.error(f"[autonomous_social] {reason}，路径：{self.path}")
+        logger.error(f"[proactive_social] {reason}，路径：{self.path}")
         self._load_error = reason
         self._load_deferred = False
         self._write_blocked_warned = False
@@ -2205,14 +2205,14 @@ class SocialState:
             # （后面所有 bot 的字段补齐、退休键清理、幽灵清扫全都不跑），
             # 而状态停在「半迁移」且没有任何人看得见。不写日志等于静默损坏。
             logger.error(
-                f"[autonomous_social] 状态迁移中断（{type(exc).__name__}: {exc}），"
+                f"[proactive_social] 状态迁移中断（{type(exc).__name__}: {exc}），"
                 "部分字段可能没补齐，路径：" + str(self.path)
             )
         if repaired_users or repaired_groups:
             # 只报数字不报正文：这些字段可能含消息内容，日志不该多一份副本
             self.mark_dirty()
             logger.warning(
-                f"[autonomous_social] 状态文件里有 {repaired_users} 个用户字段、"
+                f"[proactive_social] 状态文件里有 {repaired_users} 个用户字段、"
                 f"{repaired_groups} 个群字段类型不对，已按默认值重置"
                 "（不修的话这些用户此后每条消息都会抛异常，且不会自愈）。路径："
                 + str(self.path)
@@ -2223,7 +2223,7 @@ class SocialState:
             # 排查时会被读成「28 份数据被清了」。
             self.mark_dirty()
             logger.info(
-                f"[autonomous_social] 状态文件里有 {normalized_users} 个用户字段、"
+                f"[proactive_social] 状态文件里有 {normalized_users} 个用户字段、"
                 f"{normalized_groups} 个群字段是整数值的浮点（5.0→5），已归一化，"
                 "数据没丢。路径：" + str(self.path)
             )
@@ -2497,13 +2497,13 @@ class SocialState:
         if self._load_deferred:
             # 「被占用」和「文件坏了」的处理方式完全不同，日志必须能分开
             logger.error(
-                "[autonomous_social] 状态写入暂停：状态文件读取被占用"
+                "[proactive_social] 状态写入暂停：状态文件读取被占用"
                 f"（{self._load_error}），本次没加载上，继续写会拿空状态覆盖原文件。"
                 f"原文件保持不动，稍后自动重试。路径：{self.path}"
             )
             return
         logger.error(
-            f"[autonomous_social] 状态写入已暂停：原文件读不出来（{self._load_error}），"
+            f"[proactive_social] 状态写入已暂停：原文件读不出来（{self._load_error}），"
             f"原文件保持不动；处理后重载插件前不会写入新状态。路径：{self.path}"
         )
 
@@ -2527,7 +2527,7 @@ class SocialState:
         except Exception as e:
             if throttle.allow("state.save_failed"):
                 logger.error(
-                    f"[autonomous_social] 保存状态失败: {e}"
+                    f"[proactive_social] 保存状态失败: {e}"
                     + throttle.summary("state.save_failed")
                 )
 
@@ -2556,7 +2556,7 @@ class SocialState:
                 # 磁盘满会在几分钟内把日志刷满，反而把「磁盘满」这条关键信息埋掉
                 if throttle.allow("state.write_failed"):
                     logger.error(
-                        f"[autonomous_social] 状态写盘失败（稍后重试）: {e}"
+                        f"[proactive_social] 状态写盘失败（稍后重试）: {e}"
                         + throttle.summary("state.write_failed")
                     )
                 return False
@@ -2583,7 +2583,7 @@ class SocialState:
         except Exception as e:
             if throttle.allow("state.snapshot_failed"):
                 logger.error(
-                    f"[autonomous_social] 状态快照序列化失败: {e}"
+                    f"[proactive_social] 状态快照序列化失败: {e}"
                     + throttle.summary("state.snapshot_failed")
                 )
             return None
@@ -2597,7 +2597,7 @@ class SocialState:
             except Exception as e:
                 if throttle.allow("state.write_failed"):
                     logger.error(
-                        f"[autonomous_social] 状态写盘失败（稍后重试）: {e}"
+                        f"[proactive_social] 状态写盘失败（稍后重试）: {e}"
                         + throttle.summary("state.write_failed")
                     )
                 return False
@@ -2689,7 +2689,7 @@ class SocialState:
                 break
             if not held and throttle.allow("state.lock_busy", window=600.0):
                 logger.warning(
-                    "[autonomous_social] 状态文件写锁被占用（可能是另一个实例在写），"
+                    "[proactive_social] 状态文件写锁被占用（可能是另一个实例在写），"
                     "本次仍会写入，但可能覆盖对方的更新；请确认只有一个实例在跑。"
                     f"路径：{lock_path}"
                     + throttle.summary("state.lock_busy")
@@ -2724,7 +2724,7 @@ class SocialState:
             return
         if throttle.allow("state.external_change", window=600.0):
             logger.warning(
-                "[autonomous_social] 状态文件在本次加载后被外部改动过"
+                "[proactive_social] 状态文件在本次加载后被外部改动过"
                 f"（上次 {self._disk_stamp} → 现在 {stamp}），"
                 "本次写盘会以内存里的版本为准覆盖它。"
                 "如果同时开了两个实例，请只保留一个，否则会互相丢更新。"

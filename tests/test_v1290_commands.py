@@ -44,16 +44,16 @@ _HERE = Path(__file__).resolve().parent
 if (_HERE.parent / "_conf_schema.json").is_file():
     PLUGIN_ROOT = _HERE.parent
 else:
-    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_autonomous_social"
+    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_proactive_social"
 
 
-# ─── 最小 astrbot 桩（幂等，与 test_autonomous_social.py 同款）─────────
+# ─── 最小 astrbot 桩（幂等，与 test_proactive_social.py 同款）─────────
 def _install_stub() -> None:
     if "astrbot" in sys.modules:
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_commands_test")
+    api.logger = logging.getLogger("proactive_social_commands_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = type(
         "_FakeMessageChain", (), {"message": lambda self, text: ("chain", text)}

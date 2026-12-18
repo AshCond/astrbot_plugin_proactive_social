@@ -76,7 +76,7 @@ MEMORY_PLUGIN_NAMES = {
     "我会牢牢记住你",
 }
 
-SOURCE_PLUGIN = "astrbot_plugin_autonomous_social"
+SOURCE_PLUGIN = "astrbot_plugin_proactive_social"
 
 # umo 里表示「群」的消息类型。与 `state._GROUP_UMO_TYPES` / `history_ingest._GROUP_TYPES`
 # 必须是同一套写法（`guildmessage` 曾经只出现在其中一个里，于是 QQ 频道的幽灵永远清不掉）。
@@ -364,7 +364,7 @@ def _note_failure(reason: str, detail: str, *, level: str = "") -> None:
     if not _THROTTLE.allow(reason):
         return
     message = (
-        f"[autonomous_social] memory_companion 桥接不可用（{reason}）：{detail}"
+        f"[proactive_social] memory_companion 桥接不可用（{reason}）：{detail}"
         + _THROTTLE.summary(reason)
     )
     try:
@@ -392,7 +392,7 @@ def _note_failure_once(key: str, reason: str, detail: str, *, level: str = "warn
     try:
         _log(
             level,
-            f"[autonomous_social] memory_companion 桥接降级（{reason}）：{detail}",
+            f"[proactive_social] memory_companion 桥接降级（{reason}）：{detail}",
         )
     except Exception:
         pass

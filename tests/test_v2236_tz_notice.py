@@ -109,7 +109,7 @@ class MismatchNoteTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     def test_startup_logs_the_note(self):
         src = _src()
-        started = src.index('logger.info("[autonomous_social] 后台循环已启动")')
+        started = src.index('logger.info("[proactive_social] 后台循环已启动")')
         following = src[started : started + 900]
         self.assertIn("_tz_mismatch_note", following)
         self.assertIn("logger.warning", following)

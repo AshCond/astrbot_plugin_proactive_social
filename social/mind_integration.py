@@ -23,7 +23,7 @@ async def mind_loop(engine) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 心智定时推进失败: {exc}")
+            logger.debug(f"[proactive_social] 心智定时推进失败: {exc}")
 
 
 def note_reply(engine, bid: str, uid: str, u, msg, now: float) -> None:
@@ -31,7 +31,7 @@ def note_reply(engine, bid: str, uid: str, u, msg, now: float) -> None:
     try:
         engine.mind.on_reply(bid, uid, u, msg, now=now)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 心智回复状态更新失败: {exc}")
+        logger.debug(f"[proactive_social] 心智回复状态更新失败: {exc}")
 
 
 def post_send(
@@ -49,7 +49,7 @@ def post_send(
     try:
         engine.mind.post_send(bid, uid, u, segments, now=now)
     except Exception as exc:
-        (log or logger.debug)(f"[autonomous_social] {label}: {exc}")
+        (log or logger.debug)(f"[proactive_social] {label}: {exc}")
 
 
 __all__ = ["mind_loop", "note_reply", "post_send"]

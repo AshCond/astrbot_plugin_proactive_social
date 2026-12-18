@@ -190,7 +190,7 @@ class CoreBridge:
             # 文件，只能重载插件（P3-25）。这里清掉缓存并当场重搜一次，这一轮心跳
             # 就能接上新位置；真找不到时下面的负缓存仍会兜住，不会每轮都扫盘。
             logger.info(
-                f"[autonomous_social] 已定位的 Humanoid Core 状态文件不见了，重新搜索：{self._search_hit}"
+                f"[proactive_social] 已定位的 Humanoid Core 状态文件不见了，重新搜索：{self._search_hit}"
             )
             self._search_hit = None
             self._searched = False
@@ -216,7 +216,7 @@ class CoreBridge:
                 if entries > _SEARCH_MAX_ENTRIES:
                     self._warn_once(
                         "search_limit",
-                        f"[autonomous_social] 搜索 Humanoid Core 超过 {_SEARCH_MAX_ENTRIES} "
+                        f"[proactive_social] 搜索 Humanoid Core 超过 {_SEARCH_MAX_ENTRIES} "
                         f"个目录仍未找到，已停止本次扫盘（{int(_SEARCH_RETRY_SECONDS)} 秒后会再试）",
                     )
                     return None
@@ -235,7 +235,7 @@ class CoreBridge:
                 if any(h in low for h in _SEARCH_HINTS):
                     self._search_hit = os.path.join(dirpath, "state.json")
                     logger.info(
-                        f"[autonomous_social] 已自动定位到 Humanoid Core 状态文件：{self._search_hit}"
+                        f"[proactive_social] 已自动定位到 Humanoid Core 状态文件：{self._search_hit}"
                     )
                     return self._search_hit
         return self._search_hit
@@ -290,7 +290,7 @@ class CoreBridge:
             if self.mode != "standalone":
                 self._warn_once(
                     "missing",
-                    "[autonomous_social] 未找到 Humanoid Core state.json，联动未生效。"
+                    "[proactive_social] 未找到 Humanoid Core state.json，联动未生效。"
                     "请确认已安装 astrbot_plugin_humanoid_core（市场版）或 astrbot_plugin_humanoid_pro（Pro 版），且模式配置正确。"
                     f"当前模式：{self.mode}",
                 )
@@ -300,7 +300,7 @@ class CoreBridge:
             stat = os.stat(p)
         except OSError as e:
             self._warn_once(
-                "oserror", f"[autonomous_social] Humanoid Core state.json 读取失败: {e}"
+                "oserror", f"[proactive_social] Humanoid Core state.json 读取失败: {e}"
             )
             # 文件被删/被移走时 stat 会失败：不清缓存的话，下一轮 `_resolve_path`
             # 仍会拿到同一条失效路径，联动永远接不回来（P3-25）。
@@ -316,12 +316,12 @@ class CoreBridge:
                 root = json.load(f)
         except json.JSONDecodeError as e:
             self._warn_once(
-                "corrupt", f"[autonomous_social] Humanoid Core state.json 格式损坏: {e}"
+                "corrupt", f"[proactive_social] Humanoid Core state.json 格式损坏: {e}"
             )
             return None
         except OSError as e:
             self._warn_once(
-                "oserror", f"[autonomous_social] Humanoid Core state.json 读取失败: {e}"
+                "oserror", f"[proactive_social] Humanoid Core state.json 读取失败: {e}"
             )
             # stat 与 open 之间文件被替换/删除：同样要丢掉搜索缓存，否则下一轮
             # 还会解析到这条已经不存在的路径（P3-25）。
@@ -329,7 +329,7 @@ class CoreBridge:
             return None
         except Exception as e:
             self._warn_once(
-                "read_error", f"[autonomous_social] Humanoid Core state.json 读取异常: {e}"
+                "read_error", f"[proactive_social] Humanoid Core state.json 读取异常: {e}"
             )
             return None
 
@@ -379,7 +379,7 @@ class CoreBridge:
         if self.mode == "standalone" or reason in self._warned_role_reasons:
             return
         self._warned_role_reasons.add(reason)
-        logger.warning(f"[autonomous_social] Core JSON 角色未读取：{reason}")
+        logger.warning(f"[proactive_social] Core JSON 角色未读取：{reason}")
 
     @staticmethod
     def role_users(root: Dict[str, Any], role_id: str) -> Dict[str, Any]:
@@ -429,7 +429,7 @@ class CoreBridge:
             # 兜底：坏数据只该让这一层退化成「没有自身状态」，不该抛穿整轮心跳
             self._warn_once(
                 "self_state_error",
-                f"[autonomous_social] 读取 Humanoid Core 角色自身状态失败（本轮跳过）: {e}",
+                f"[proactive_social] 读取 Humanoid Core 角色自身状态失败（本轮跳过）: {e}",
             )
             return None
 
@@ -467,7 +467,7 @@ class CoreBridge:
             # 兜底：这一层的结果会被 load_snapshot 展开进快照，抛出去会连累整轮心跳
             self._warn_once(
                 "self_view_error",
-                f"[autonomous_social] 构建 Humanoid Core 自身视图失败（退化为空视图）: {e}",
+                f"[proactive_social] 构建 Humanoid Core 自身视图失败（退化为空视图）: {e}",
             )
             view = {}
         self._view_cache[role_id] = (selfs, view)
@@ -703,7 +703,7 @@ class CoreBridge:
             return
         self._handshake_warned[problem] = True
         logger.warning(
-            "[autonomous_social] Humanoid Core 契约握手校验未通过："
+            "[proactive_social] Humanoid Core 契约握手校验未通过："
             f"{problem}（按降级继续，不抛异常）"
         )
 
@@ -1055,7 +1055,7 @@ class CoreBridge:
         except Exception as e:
             self._warn_once(
                 "snapshot_error",
-                f"[autonomous_social] 生成 Humanoid Core 快照失败（本轮跳过该用户）: {e}",
+                f"[proactive_social] 生成 Humanoid Core 快照失败（本轮跳过该用户）: {e}",
             )
             return None
 

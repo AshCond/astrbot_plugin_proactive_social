@@ -153,7 +153,7 @@ class InputStateNotifier:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # pragma: no cover
-                self._log.debug(f"[autonomous_social] 输入状态任务收尾异常: {exc}")
+                self._log.debug(f"[proactive_social] 输入状态任务收尾异常: {exc}")
 
     async def stop_all(self) -> None:
         for umo in list(self._tasks.keys()):
@@ -169,7 +169,7 @@ class InputStateNotifier:
                 # 一次抖动不该让整段生成时间里都不显示「正在输入」。
                 await self._report(api, user_id)
                 if self._time() >= deadline:
-                    self._log.debug(f"[autonomous_social] 输入状态上报超时（{self.timeout:.0f}s），停止")
+                    self._log.debug(f"[proactive_social] 输入状态上报超时（{self.timeout:.0f}s），停止")
                     return
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=self.interval)
@@ -179,7 +179,7 @@ class InputStateNotifier:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # pragma: no cover - 纯装饰
-            self._log.debug(f"[autonomous_social] 输入状态上报失败: {exc}")
+            self._log.debug(f"[proactive_social] 输入状态上报失败: {exc}")
         finally:
             # 只清掉**还是自己**的那条记录：stop() 与 start() 可能交织，
             # 不加这个判断的话旧任务的收尾会把刚起的新任务记录删掉，
@@ -200,5 +200,5 @@ class InputStateNotifier:
             await api.call_action("set_input_status", user_id=str(user_id), event_type=1)
             return True
         except Exception as exc:
-            self._log.debug(f"[autonomous_social] set_input_status 失败（可能不是 NapCat）: {exc}")
+            self._log.debug(f"[proactive_social] set_input_status 失败（可能不是 NapCat）: {exc}")
             return False

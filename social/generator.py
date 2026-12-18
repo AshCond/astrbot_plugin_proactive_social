@@ -1988,7 +1988,7 @@ async def review_draft(
     try:
         raw = await call_llm(provider, prompt)
     except Exception as e:  # noqa: BLE001 - fail-open
-        logger.debug(f"[autonomous_social] 自评调用失败，按 ok 放行: {e}")
+        logger.debug(f"[proactive_social] 自评调用失败，按 ok 放行: {e}")
         return {"verdict": "ok", "reason": "review_call_failed"}
     parsed = parse_review(raw)
     if parsed is None:
@@ -2232,7 +2232,7 @@ class MessageGenerator:
         try:
             result_text = await self._call_llm(provider, prompt)
         except Exception as e:
-            logger.warning(f"[autonomous_social] LLM 生成异常: {e}")
+            logger.warning(f"[proactive_social] LLM 生成异常: {e}")
             return None
         if result_text is not None:
             # All generation paths share the same final segmentation and hard-boundary checks.
@@ -2325,7 +2325,7 @@ class MessageGenerator:
                         out = await out
                     return out
                 except Exception as e:  # noqa: BLE001 - 回退路径失败就是没有消息
-                    logger.warning(f"[autonomous_social] 工具循环回退生成失败: {e}")
+                    logger.warning(f"[proactive_social] 工具循环回退生成失败: {e}")
                     return None
             return await self.generate(
                 umo,
@@ -2384,7 +2384,7 @@ class MessageGenerator:
                 return await _legacy()
             return self._finish_parts(second, max_len)
         except Exception as e:  # noqa: BLE001 - 工具循环坏了不能连累发送
-            logger.warning(f"[autonomous_social] 工具循环异常，回退直生成: {e}")
+            logger.warning(f"[proactive_social] 工具循环异常，回退直生成: {e}")
             return await _legacy()
 
     async def decide(
@@ -2423,7 +2423,7 @@ class MessageGenerator:
         try:
             result_text = await self._call_llm(provider, prompt)
         except Exception as e:
-            logger.warning(f"[autonomous_social] LLM 判断异常: {e}")
+            logger.warning(f"[proactive_social] LLM 判断异常: {e}")
             return None
         if result_text is None:
             return None
@@ -2490,14 +2490,14 @@ class MessageGenerator:
             )
         except Exception as e:
             # fail-open：规划只是「说得更像真人」的增强，不能因为它让整轮心跳崩掉
-            logger.warning(f"[autonomous_social] 规划调用异常，退回单次决定: {e}")
+            logger.warning(f"[proactive_social] 规划调用异常，退回单次决定: {e}")
             return None
         if not text:
             return None
         plan = self._parse_plan(text, card_lines=card_lines)
         if plan is None and throttle.allow("plan.unparsed"):
             logger.warning(
-                "[autonomous_social] 规划输出无法解析，退回单次决定（前 80 字）："
+                "[proactive_social] 规划输出无法解析，退回单次决定（前 80 字）："
                 + str(text)[:80].replace("\n", " ")
                 + throttle.summary("plan.unparsed")
             )
@@ -2578,7 +2578,7 @@ class MessageGenerator:
                 provider, prompt, max_tokens=self._output_tokens("proactive")
             )
         except Exception as e:
-            logger.warning(f"[autonomous_social] 规划后的写作调用异常: {e}")
+            logger.warning(f"[proactive_social] 规划后的写作调用异常: {e}")
             return None
         if result_text is None:
             return None
@@ -2889,7 +2889,7 @@ class MessageGenerator:
         try:
             result_text = await self._call_llm(provider, prompt, max_tokens=180)
         except Exception as e:
-            logger.warning(f"[autonomous_social] 群读空气判定异常: {e}")
+            logger.warning(f"[proactive_social] 群读空气判定异常: {e}")
             return {"reply": False, "why": f"判定异常: {type(e).__name__}"}
         if not result_text:
             return {"reply": False, "why": "模型没有返回"}
@@ -2931,7 +2931,7 @@ class MessageGenerator:
         try:
             result_text = await self._call_llm(provider, prompt, max_tokens=140)
         except Exception as e:
-            logger.debug(f"[autonomous_social] 未完话头复核调用异常: {e}")
+            logger.debug(f"[proactive_social] 未完话头复核调用异常: {e}")
             return None
         if not result_text:
             return None
@@ -2974,7 +2974,7 @@ class MessageGenerator:
         try:
             result_text = await self._call_llm(provider, prompt)
         except Exception as e:
-            logger.warning(f"[autonomous_social] 群聊心流生成异常: {e}")
+            logger.warning(f"[proactive_social] 群聊心流生成异常: {e}")
             return None
         if result_text is None:
             return None
@@ -3672,19 +3672,19 @@ class MessageGenerator:
             # 重拼一遍：那是纯为打一行日志把整段提示词再拼一次（约等于一次完整生成
             # 的字符串开销），超预算本来就说明这次已经够慢了（审核 P2-18）。
             logger.info(
-                "[autonomous_social] prompt 约 %d token 超出预算 %d，已丢弃：%s（现约 %d）",
+                "[proactive_social] prompt 约 %d token 超出预算 %d，已丢弃：%s（现约 %d）",
                 base_used, PROMPT_TOKEN_BUDGET,
                 "、".join(dropped), used,
             )
         if used > PROMPT_TOKEN_BUDGET:
             # 丢无可丢还在预算外（任务指令本身就这么长）：告知但不坏掉，该发还是能发。
             logger.warning(
-                "[autonomous_social] prompt 已丢到最小仍约 %d token，超出预算 %d；"
+                "[proactive_social] prompt 已丢到最小仍约 %d token，超出预算 %d；"
                 "检查是不是人格设定、话题或安静时段文案写得太长。",
                 used, PROMPT_TOKEN_BUDGET,
             )
         if self.cfg is not None and getattr(self.cfg, "debug", False):
-            logger.debug(f"[autonomous_social] prompt 长度 {len(prompt)} 字符 ≈{used} token")
+            logger.debug(f"[proactive_social] prompt 长度 {len(prompt)} 字符 ≈{used} token")
         # 被拦回来的重生成：把「哪里不合格、只改这一处」放在整段提示词的最后一节。
         # 位置选在 SEND/NO 输出格式约束之后，是因为末尾的指令权重最高——修复要求
         # 一旦夹在格式约束之前，同一段里「无话可说就答 NO」会把它稀释掉。
@@ -3990,7 +3990,7 @@ class MessageGenerator:
     def _note_session_fallback(self) -> None:
         if throttle.allow("provider.designated.fallback"):
             logger.warning(
-                "[autonomous_social] 专供模型无可用结果"
+                "[proactive_social] 专供模型无可用结果"
                 f"（{self._designated_ids_text()}），已回退跟随当前会话的模型；"
                 "若不允许回退请打开 strict_proactive_provider"
                 + throttle.summary("provider.designated.fallback")
@@ -4009,7 +4009,7 @@ class MessageGenerator:
                 except Exception as e:
                     if throttle.allow("provider.fallback"):
                         logger.warning(
-                            f"[autonomous_social] 取 LLM provider（无参回退）失败: {e}"
+                            f"[proactive_social] 取 LLM provider（无参回退）失败: {e}"
                             + throttle.summary("provider.fallback")
                         )
                 return None
@@ -4018,7 +4018,7 @@ class MessageGenerator:
                 # 这类真实原因吞成一句「未能获取 provider」，排查时永远看不到真相
                 if throttle.allow("provider.failed"):
                     logger.warning(
-                        f"[autonomous_social] 取 LLM provider 失败（umo={umo!r}）: {e}"
+                        f"[proactive_social] 取 LLM provider 失败（umo={umo!r}）: {e}"
                         + throttle.summary("provider.failed")
                     )
                 return None
@@ -4032,7 +4032,7 @@ class MessageGenerator:
             try:
                 return self.context.providers.get_default()
             except Exception as e:
-                logger.warning(f"[autonomous_social] 取默认 LLM provider 失败: {e}")
+                logger.warning(f"[proactive_social] 取默认 LLM provider 失败: {e}")
                 return None
 
         return None
@@ -4363,7 +4363,7 @@ class MessageGenerator:
         self._last_llm_failure[scope] = "incompatible"
         if throttle.allow(f"llm.incompatible.{scope}"):
             logger.warning(
-                f"[autonomous_social][{scope}] {_PROVIDER_ISSUES['incompatible']}，暂不尝试。"
+                f"[proactive_social][{scope}] {_PROVIDER_ISSUES['incompatible']}，暂不尝试。"
                 + throttle.summary(f"llm.incompatible.{scope}")
             )
         return None, "incompatible"
@@ -4516,14 +4516,14 @@ class MessageGenerator:
         except asyncio.TimeoutError:
             if throttle.allow("llm.timeout"):
                 logger.error(
-                    f"[autonomous_social] LLM 调用超时（{LLM_TIMEOUT_SECONDS}秒）：{label}。"
+                    f"[proactive_social] LLM 调用超时（{LLM_TIMEOUT_SECONDS}秒）：{label}。"
                     "已放弃本轮，不会卡住后台循环。" + throttle.summary("llm.timeout")
                 )
             return _TIMED_OUT
         except Exception as e:
             if throttle.allow("llm.exception"):
                 logger.warning(
-                    f"[autonomous_social] LLM 调用异常（{label}）: {_exc_text(e)}"
+                    f"[proactive_social] LLM 调用异常（{label}）: {_exc_text(e)}"
                     + throttle.summary("llm.exception")
                 )
             return e
@@ -4591,7 +4591,7 @@ class MessageGenerator:
         self._llm_down_kind[scope] = kind
         if throttle.allow(f"llm.backoff.{scope}", window=120.0):
             logger.error(
-                f"[autonomous_social][{scope}] LLM 连续失败 {streak} 次（{reason}），"
+                f"[proactive_social][{scope}] LLM 连续失败 {streak} 次（{reason}），"
                 f"熔断；最晚 {int(LLM_CIRCUIT_PROBE_SECONDS / 60)} 分钟后放行探活。"
                 + throttle.summary(f"llm.backoff.{scope}")
             )

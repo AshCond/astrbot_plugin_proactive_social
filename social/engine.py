@@ -835,7 +835,7 @@ def _person_flow_state(engine: Any, bid: str, now: float) -> Tuple[bool, bool]:
         engine._remember_night(bid, body)
         asleep = _body_asleep(body)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 读取人物侧状态失败（按不安静/没睡降级）: {exc}")
+        logger.debug(f"[proactive_social] 读取人物侧状态失败（按不安静/没睡降级）: {exc}")
     try:
         is_quiet = engine._quiet_at(bid, now)
     except Exception:
@@ -1130,7 +1130,7 @@ def _dedupe_same_event_segments(
                 continue
         if dup:
             logger.info(
-                f"[autonomous_social] 同一次发言里重复了同一件事，只发前面那段："
+                f"[proactive_social] 同一次发言里重复了同一件事，只发前面那段："
                 f"{seg[:40]!r}（与 {dup[:40]!r} 是同一件事）"
             )
             continue
@@ -1582,11 +1582,11 @@ def _group_gate_block(engine: Any, code: str, text: str, **detail: Any) -> bool:
         if callable(_log):
             _log(text)
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 群闸门日志失败: {exc}")
+        logger.debug(f"[proactive_social] 群闸门日志失败: {exc}")
     try:
         _gate_note(engine, _full_code, text, **detail)
     except Exception as exc:  # 记账失败不能顶掉闸门结论
-        logger.debug(f"[autonomous_social] 群闸门报表记账失败: {exc}")
+        logger.debug(f"[proactive_social] 群闸门报表记账失败: {exc}")
     try:
         st = getattr(engine, "state", None)
         note = getattr(st, "note_group_block", None)
@@ -1608,7 +1608,7 @@ def _group_gate_block(engine: Any, code: str, text: str, **detail: Any) -> bool:
                 now=float(now or 0.0),
             )
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 群拦截落账失败: {exc}")
+        logger.debug(f"[proactive_social] 群拦截落账失败: {exc}")
     return False
 
 
@@ -1682,7 +1682,7 @@ def _gate_blocked(engine, code: str, text: str, **detail) -> Tuple[bool, str]:
         try:
             return fn(code, text, **detail)
         except Exception as exc:  # 记账出错绝不能顶掉闸门本身
-            logger.debug(f"[autonomous_social] 闸门记账失败（按原结论放行）: {exc}")
+            logger.debug(f"[proactive_social] 闸门记账失败（按原结论放行）: {exc}")
     return False, text
 
 
@@ -1693,7 +1693,7 @@ def _gate_note(engine, code: str, text: str, **detail) -> None:
         try:
             fn(code, text, **detail)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 闸门记账失败（忽略）: {exc}")
+            logger.debug(f"[proactive_social] 闸门记账失败（忽略）: {exc}")
 
 # ─── v2.1.5 发信链路三件（平台熔断 / 连发收口 / 投递预算）────
 #
@@ -1883,7 +1883,7 @@ class SocialEngine:
 
         if state_path is None:
             state_path = os.path.abspath(
-                "data/plugin_data/astrbot_plugin_autonomous_social/state.json"
+                "data/plugin_data/astrbot_plugin_proactive_social/state.json"
             )
         self.state = SocialState(state_path, time_source=self._time)
         # v2.2.48：池子里**已经派生好**的「她今天在干什么」由头清一次。
@@ -1896,7 +1896,7 @@ class SocialEngine:
                 _dropped_self_narration += purge_self_narration_anchors(_bot_state)
         if _dropped_self_narration:
             logger.info(
-                f"[autonomous_social] 清掉 {_dropped_self_narration} 条"
+                f"[proactive_social] 清掉 {_dropped_self_narration} 条"
                 f"「她今天在干什么」的存量由头"
             )
         self.core = CoreBridge(self.cfg.mode, data_dir=data_dir)
@@ -2161,8 +2161,8 @@ class SocialEngine:
             try:
                 self._beat_signals()
             except Exception as exc:  # 写不进去不影响启动
-                logger.warning(f"[autonomous_social] 信号文件初始化失败: {exc}")
-        logger.info(f"[autonomous_social] 引擎启动，模式: {self.cfg.mode}")
+                logger.warning(f"[proactive_social] 信号文件初始化失败: {exc}")
+        logger.info(f"[proactive_social] 引擎启动，模式: {self.cfg.mode}")
         # 启动即播种：读回会话库里的历史私聊对象 + 应用播种名单。放后台任务里跑，
         # 不阻塞插件加载（这段要扫 sqlite 全表）
         task = asyncio.create_task(self._seed_tick(force=True), name="social-seed")
@@ -2189,7 +2189,7 @@ class SocialEngine:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 启动 dry-run 失败: {exc}")
+            logger.warning(f"[proactive_social] 启动 dry-run 失败: {exc}")
 
     async def stop(self) -> None:
         """停止引擎：等后台任务真正结束后再落盘。
@@ -2211,12 +2211,12 @@ class SocialEngine:
         try:
             await self.input_state.stop_all()
         except Exception as exc:  # pragma: no cover - 纯装饰
-            logger.debug(f"[autonomous_social] 停输入状态失败: {exc}")
+            logger.debug(f"[proactive_social] 停输入状态失败: {exc}")
         try:
             await self._persist_state()
-            logger.info("[autonomous_social] 引擎已停止，状态已保存")
+            logger.info("[proactive_social] 引擎已停止，状态已保存")
         except Exception as e:
-            logger.error(f"[autonomous_social] 停止时保存状态失败: {e}")
+            logger.error(f"[proactive_social] 停止时保存状态失败: {e}")
 
     def _time(self) -> float:
         """当前时间（墙钟），带回拨钳制 + 大回拨重置。全引擎只认这一个时间源。
@@ -2232,7 +2232,7 @@ class SocialEngine:
             if back > TIME_ROLLBACK_RESET_SECONDS:
                 if throttle.allow("clock.rollback", window=3600.0):
                     logger.warning(
-                        f"[autonomous_social] 检测到墙钟回拨 {int(back)} 秒"
+                        f"[proactive_social] 检测到墙钟回拨 {int(back)} 秒"
                         f"（阈值 {int(TIME_ROLLBACK_RESET_SECONDS)} 秒），重置时间高水位，"
                         "冷却/安静时段改按新的墙钟重新计算"
                         + throttle.summary("clock.rollback")
@@ -2246,7 +2246,7 @@ class SocialEngine:
     def log(self, message: str) -> None:
         """调试日志输出。"""
         if self.cfg.debug:
-            logger.info(f"[autonomous_social] {message}")
+            logger.info(f"[proactive_social] {message}")
 
     @staticmethod
     def _is_infra_note(result: str) -> bool:
@@ -2291,7 +2291,7 @@ class SocialEngine:
             if callable(summary_fn):
                 summary = str(summary_fn() or "").strip()
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 读 provider 失败台账失败: {exc}")
+            logger.debug(f"[proactive_social] 读 provider 失败台账失败: {exc}")
             summary = ""
         left = 0.0
         try:
@@ -2339,7 +2339,7 @@ class SocialEngine:
                 try:
                     alive = bool(alive_fn(obj))
                 except Exception as exc:
-                    logger.debug(f"[autonomous_social] 记忆桥验活失败（按可用处理）: {exc}")
+                    logger.debug(f"[proactive_social] 记忆桥验活失败（按可用处理）: {exc}")
                     alive = True
             if alive:
                 self._memory_bridge_at = now
@@ -2348,7 +2348,7 @@ class SocialEngine:
             try:
                 memory_bridge.reset()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 重置记忆桥缓存失败: {exc}")
+                logger.debug(f"[proactive_social] 重置记忆桥缓存失败: {exc}")
             self._memory_bridge_obj = None
             self._memory_bridge_resolved = False
         elif now > 0 and at > 0 and now - at < MEMORY_BRIDGE_FAIL_TTL:
@@ -2357,7 +2357,7 @@ class SocialEngine:
         try:
             found = memory_bridge.find_memory_bridge(getattr(self, "context", None))
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 解析记忆桥失败: {exc}")
+            logger.debug(f"[proactive_social] 解析记忆桥失败: {exc}")
             found = None
         self._memory_bridge_at = now
         self._memory_bridge_obj = found
@@ -2365,7 +2365,7 @@ class SocialEngine:
             self._memory_bridge_resolved = True
             try:
                 if throttle.allow("memory.bridge.connected", window=600.0):
-                    logger.info("[autonomous_social] 记忆桥已连接（memory_companion）")
+                    logger.info("[proactive_social] 记忆桥已连接（memory_companion）")
             except Exception:
                 pass
         return found
@@ -2410,7 +2410,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("memory.read", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 拉取长期记忆失败（本轮无记忆）: {exc}"
+                    f"[proactive_social] 拉取长期记忆失败（本轮无记忆）: {exc}"
                     + throttle.summary("memory.read")
                 )
             return ""
@@ -2420,7 +2420,7 @@ class SocialEngine:
             return text
         if state not in ("ok", "empty") and throttle.allow("memory.read.state", window=600.0):
             logger.debug(
-                f"[autonomous_social] 长期记忆未注入（{state}："
+                f"[proactive_social] 长期记忆未注入（{state}："
                 f"{getattr(result, 'detail', '') or '无详情'}）"
                 + throttle.summary("memory.read.state")
             )
@@ -2446,7 +2446,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("memory.write.proactive", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 排记忆写回任务失败: {exc}"
+                    f"[proactive_social] 排记忆写回任务失败: {exc}"
                     + throttle.summary("memory.write.proactive")
                 )
 
@@ -2474,7 +2474,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("memory.write.proactive", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 写回主动消息异常（未确认）: {exc}"
+                    f"[proactive_social] 写回主动消息异常（未确认）: {exc}"
                     + throttle.summary("memory.write.proactive")
                 )
             return
@@ -2486,7 +2486,7 @@ class SocialEngine:
             return
         if throttle.allow("memory.write.proactive", window=600.0):
             logger.debug(
-                f"[autonomous_social] 主动消息未写回记忆（{getattr(result, 'state', '')}："
+                f"[proactive_social] 主动消息未写回记忆（{getattr(result, 'state', '')}："
                 f"{getattr(result, 'error_code', '') or '无回执'}）"
                 + throttle.summary("memory.write.proactive")
             )
@@ -2514,7 +2514,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("history.persist.proactive", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 排会话历史写回任务失败: {exc}"
+                    f"[proactive_social] 排会话历史写回任务失败: {exc}"
                     + throttle.summary("history.persist.proactive")
                 )
 
@@ -2579,7 +2579,7 @@ class SocialEngine:
                     continue
                 if throttle.allow("history.persist.proactive", window=600.0):
                     logger.debug(
-                        f"[autonomous_social] 主动消息写会话历史失败: {exc}"
+                        f"[proactive_social] 主动消息写会话历史失败: {exc}"
                         + throttle.summary("history.persist.proactive")
                     )
                 return False
@@ -2606,7 +2606,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("memory.write.closed", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 排记忆写回任务失败: {exc}"
+                    f"[proactive_social] 排记忆写回任务失败: {exc}"
                     + throttle.summary("memory.write.closed")
                 )
 
@@ -2636,7 +2636,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("memory.write.closed", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 写回已了结事项异常（未确认）: {exc}"
+                    f"[proactive_social] 写回已了结事项异常（未确认）: {exc}"
                     + throttle.summary("memory.write.closed")
                 )
             return
@@ -2644,7 +2644,7 @@ class SocialEngine:
             return
         if throttle.allow("memory.write.closed", window=600.0):
             logger.debug(
-                f"[autonomous_social] 已了结事项未写回记忆（{getattr(result_obj, 'state', '')}："
+                f"[proactive_social] 已了结事项未写回记忆（{getattr(result_obj, 'state', '')}："
                 f"{getattr(result_obj, 'error_code', '') or '无回执'}）"
                 + throttle.summary("memory.write.closed")
             )
@@ -2702,7 +2702,7 @@ class SocialEngine:
             if identity.usable_account(_live_bid) and _live_platform:
                 self.state.note_live_account(_live_platform, _live_bid)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 记录平台当前账号失败: {exc}")
+            logger.debug(f"[proactive_social] 记录平台当前账号失败: {exc}")
         if self._detect_is_group(event):
             await self._observe_group(event, msg)
             return
@@ -2849,14 +2849,14 @@ class SocialEngine:
                     except Exception as rec_exc2:
                         if throttle.allow(f"observe.record.{bid}", window=600.0):
                             logger.warning(
-                                f"[autonomous_social][{bid}] 修复后仍无法记录 {uid} 的入站消息"
+                                f"[proactive_social][{bid}] 修复后仍无法记录 {uid} 的入站消息"
                                 f"（本轮继续回话）: {rec_exc2}"
                                 + throttle.summary(f"observe.record.{bid}")
                             )
                 else:
                     if throttle.allow(f"observe.record.{bid}", window=600.0):
                         logger.warning(
-                            f"[autonomous_social][{bid}] 无法记录 {uid} 的入站消息，"
+                            f"[proactive_social][{bid}] 无法记录 {uid} 的入站消息，"
                             f"且该用户记录修不动（本轮继续回话）: {rec_exc}"
                             + throttle.summary(f"observe.record.{bid}")
                         )
@@ -2871,7 +2871,7 @@ class SocialEngine:
                 if open_items.note_incoming(u, msg, self._time()):
                     self.state.mark_dirty()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 未完话头入站复核标记失败: {exc}")
+                logger.debug(f"[proactive_social] 未完话头入站复核标记失败: {exc}")
             # 收尾守卫要的「本轮含媒体」标记：跟着最近一条入站消息走，对方下一条
             # 是纯文字时它自然被覆盖成 False。
             if bool(u.get("last_in_media")) != _has_media:
@@ -2962,7 +2962,7 @@ class SocialEngine:
             self.note_generation(event, text)
             if not simulated_message.outbound_confirmed(event):
                 logger.warning(
-                    "[autonomous_social] 模拟出站钩子触发但宿主未确认发送成功，不记为已发送"
+                    "[proactive_social] 模拟出站钩子触发但宿主未确认发送成功，不记为已发送"
                 )
                 return
             await SocialEngine._note_simulated_spoken(self, event, text)
@@ -3008,7 +3008,7 @@ class SocialEngine:
                             self.state.note_group_send(bid, now, day, reply=True)
                             self._m["group_air_replied"] = int(self._m.get("group_air_replied", 0)) + 1
                         except Exception as exc:
-                            logger.debug(f"[autonomous_social] 群读空气出站记账失败: {exc}")
+                            logger.debug(f"[proactive_social] 群读空气出站记账失败: {exc}")
             return
         umo = _event_umo(event)
         try:
@@ -3178,7 +3178,7 @@ class SocialEngine:
                 out.append({"dir": "out" if role == "assistant" else "in", "text": text[:300]})
             return out
         except Exception as e:
-            logger.debug(f"[autonomous_social] 读取会话历史失败: {e}")
+            logger.debug(f"[proactive_social] 读取会话历史失败: {e}")
             return []
 
     @staticmethod
@@ -3229,7 +3229,7 @@ class SocialEngine:
             counts[key] = seen
             if seen <= 3 or seen % 50 == 0:
                 logger.warning(
-                    f"[autonomous_social] {key} 出错了，已降级继续"
+                    f"[proactive_social] {key} 出错了，已降级继续"
                     f"（第 {seen} 次）：{type(exc).__name__}: {exc}"
                 )
         except Exception:
@@ -3614,7 +3614,7 @@ class SocialEngine:
                 self._flow_inflight.add((bid, gid))
                 await self._flow_reply(bid, gid, self._time())
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 群 {gid} 心流复查失败: {exc}")
+                logger.debug(f"[proactive_social] 群 {gid} 心流复查失败: {exc}")
             finally:
                 self._flow_recheck.discard(key)
 
@@ -3869,7 +3869,7 @@ class SocialEngine:
         except Exception as e:
             if throttle.allow(f"flow.generate.{bid}"):
                 logger.warning(
-                    f"[autonomous_social] 群心流生成失败: {e}" + throttle.summary(f"flow.generate.{bid}")
+                    f"[proactive_social] 群心流生成失败: {e}" + throttle.summary(f"flow.generate.{bid}")
                 )
             return
         if not parts:
@@ -3931,7 +3931,7 @@ class SocialEngine:
             self._m["last_rejected"] = str(bad_text)[:200]
             if throttle.allow(f"flow.rejected.{bid}", window=1800.0):
                 logger.info(
-                    f"[autonomous_social][{bid}] 群 {gid} 心流验收不过，未发送：{flow_why}｜"
+                    f"[proactive_social][{bid}] 群 {gid} 心流验收不过，未发送：{flow_why}｜"
                     f"原文：{str(bad_text)[:120]!r}"
                     + throttle.summary(f"flow.rejected.{bid}")
                 )
@@ -3969,12 +3969,12 @@ class SocialEngine:
                         bid, gid, self._time() + _PERMANENT_DEAD_SECONDS, err
                     )
                     logger.warning(
-                        f"[autonomous_social] 群 {gid}（bid={bid}）平台报告已不在群/群不存在，"
+                        f"[proactive_social] 群 {gid}（bid={bid}）平台报告已不在群/群不存在，"
                         f"永久隔离（群里有人说话才恢复）：{err}"
                     )
                 else:
                     self.state.block_group(bid, gid, self._time() + SEND_BLOCK_HOURS * 3600.0, err)
-                    logger.warning(f"[autonomous_social] 群 {gid}（bid={bid}）发送失败，隔离 {SEND_BLOCK_HOURS}h：{err}")
+                    logger.warning(f"[proactive_social] 群 {gid}（bid={bid}）发送失败，隔离 {SEND_BLOCK_HOURS}h：{err}")
             else:
                 self.log(f"群 {gid} 心流发送失败：{err}")
                 g = self.state.group(bid, gid)
@@ -3998,14 +3998,14 @@ class SocialEngine:
         try:
             self.state.group(bid, gid)["fail_count"] = 0
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 清群 {gid} 发送失败计数失败: {exc}")
+            logger.debug(f"[proactive_social] 清群 {gid} 发送失败计数失败: {exc}")
         if asleep:
             # v2.1.8：drowsy 的 30 分钟节流只记真正发出去的那一条（失败/验收不过
             # 不算），否则模型偶尔抽风一次就白白占掉半小时的迷糊额度。
             try:
                 self.state.group(bid, gid)["drowsy_last_reply_at"] = sent_ts
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 记群 {gid} drowsy 时间失败: {exc}")
+                logger.debug(f"[proactive_social] 记群 {gid} drowsy 时间失败: {exc}")
         self.state.note_flow_reply(
             bid, gid, sent_ts, segments[0],
             sample_cap=self.cfg.group_ref_sample_size,
@@ -4031,7 +4031,7 @@ class SocialEngine:
                 gid=gid,
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 记心流发送形态失败: {exc}")
+            logger.debug(f"[proactive_social] 记心流发送形态失败: {exc}")
         await self._persist_state()
         self.log(f"群 {gid} 心流接话→ {segments[0]}")
         # 同一句拆成了多段：剩下的快速补发。算同一次插话（不再各自计额/过闸）。
@@ -4330,7 +4330,7 @@ class SocialEngine:
             except Exception as e:
                 if throttle.allow(f"icebreak.round.{bid}"):
                     logger.warning(
-                        f"[autonomous_social][{bid}] 本轮破冰出错，这个角色这轮不破冰"
+                        f"[proactive_social][{bid}] 本轮破冰出错，这个角色这轮不破冰"
                         f"（其它角色照常）：{e}" + throttle.summary(f"icebreak.round.{bid}")
                     )
 
@@ -4382,7 +4382,7 @@ class SocialEngine:
             return False
         if throttle.allow(f"groupcap.{bid}.{today}"):
             logger.info(
-                f"[autonomous_social][{bid}] 今天群聊已经说了 {used} 条（上限 {cap}，"
+                f"[proactive_social][{bid}] 今天群聊已经说了 {used} 条（上限 {cap}，"
                 f"其中接群友的话 {_replied} 条），"
                 "剩下的时间只回话、不再主动开口" + throttle.summary(f"groupcap.{bid}.{today}")
             )
@@ -4472,7 +4472,7 @@ class SocialEngine:
             except Exception as e:
                 if throttle.allow(f"grouptopic.round.{bid}"):
                     logger.warning(
-                        f"[autonomous_social][{bid}] 本轮起话头出错，这个角色这轮不开口"
+                        f"[proactive_social][{bid}] 本轮起话头出错，这个角色这轮不开口"
                         f"（其它角色照常）：{e}" + throttle.summary(f"grouptopic.round.{bid}")
                     )
 
@@ -4552,7 +4552,7 @@ class SocialEngine:
                 await resolve_persona_id(self.context, umo, self.cfg) or ""
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 群 {gid} 解析 persona 失败: {exc}")
+            logger.debug(f"[proactive_social] 群 {gid} 解析 persona 失败: {exc}")
         route = identity.group_route(
             targets,
             bid=bid,
@@ -4591,7 +4591,7 @@ class SocialEngine:
             try:
                 why = await SocialEngine._group_binding_block(self, bid, gid)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 群 {gid} 心流绑定判定失败: {exc}")
+                logger.debug(f"[proactive_social] 群 {gid} 心流绑定判定失败: {exc}")
                 why = ""
             if why:
                 _group_gate_block(
@@ -4709,7 +4709,7 @@ class SocialEngine:
         try:
             ok = await self._icebreak(bid, gid, g, now, mode=mode)
         except Exception as exc:
-            logger.warning(f"[autonomous_social][{bid}] 手动触发群 {gid} 失败: {exc}")
+            logger.warning(f"[proactive_social][{bid}] 手动触发群 {gid} 失败: {exc}")
             return f"触发失败: {exc}"
         if ok:
             _what = "破冰" if mode == "icebreak" else "起话头"
@@ -4774,7 +4774,7 @@ class SocialEngine:
             try:
                 _pid = str(await resolve_persona_id(self.context, umo, self.cfg) or "")
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 群闸自检解析 persona 失败: {exc}")
+                logger.debug(f"[proactive_social] 群闸自检解析 persona 失败: {exc}")
             try:
                 _route = identity.group_route(
                     _targets, bid=bid, persona_id=_pid,
@@ -4978,7 +4978,7 @@ class SocialEngine:
         try:
             panel = memory_bridge.panel_switches(self.context) or {}
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 读对端面板开关失败: {exc}")
+            logger.debug(f"[proactive_social] 读对端面板开关失败: {exc}")
             panel = {}
         if panel:
             parts = []
@@ -5001,7 +5001,7 @@ class SocialEngine:
         try:
             snap = memory_bridge.scoped_snapshot(self.context) or {}
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 读直连桥快照失败: {exc}")
+            logger.debug(f"[proactive_social] 读直连桥快照失败: {exc}")
             snap = {}
         if snap:
             state = str(snap.get("state") or "")
@@ -5021,7 +5021,7 @@ class SocialEngine:
                     detail_fn(self.context, enabled=enabled, tools_enabled=tools_on) or ""
                 ).strip()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 记忆逐项诊断失败: {exc}")
+                logger.debug(f"[proactive_social] 记忆逐项诊断失败: {exc}")
                 body = ""
         if body:
             lines.append("—— 桥接逐项 ——")
@@ -5112,7 +5112,7 @@ class SocialEngine:
                 elif route == "other":
                     others.append(str(_u))
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 配置自检算特别关心失败: {exc}")
+            logger.debug(f"[proactive_social] 配置自检算特别关心失败: {exc}")
         if rules:
             if known <= 0:
                 lines.append(
@@ -5169,7 +5169,7 @@ class SocialEngine:
         try:
             _policy_rules = identity.parse_care_policy(_raw_policy) if _raw_policy else ()
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 配置自检解析权限矩阵失败: {exc}")
+            logger.debug(f"[proactive_social] 配置自检解析权限矩阵失败: {exc}")
             _policy_rules = ()
         if _policy_rules:
             lines.append(
@@ -5268,7 +5268,7 @@ class SocialEngine:
         try:
             health = self.generator.proactive_provider_health() or {}
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 配置自检读模型健康失败: {exc}")
+            logger.debug(f"[proactive_social] 配置自检读模型健康失败: {exc}")
             health = {}
         if health:
             lines.append("- " + str(health.get("detail") or "（没有说明）"))
@@ -5421,7 +5421,7 @@ class SocialEngine:
             try:
                 self.state.note_proactive_attempt(bid, gid, now, mode)
             except Exception as _att_exc:
-                logger.debug(f"[autonomous_social] 记群 {gid} 主动尝试时间失败: {_att_exc}")
+                logger.debug(f"[proactive_social] 记群 {gid} 主动尝试时间失败: {_att_exc}")
         prompt_mode = "flow" if mode == "silence_followup" else mode
         try:
             parts = await self.generator.group_message(
@@ -5431,7 +5431,7 @@ class SocialEngine:
         except Exception as e:
             if throttle.allow(f"{mode}.generate.{bid}"):
                 logger.warning(
-                    f"[autonomous_social] 群主动生成失败: {e}"
+                    f"[proactive_social] 群主动生成失败: {e}"
                     + throttle.summary(f"{mode}.generate.{bid}")
                 )
             return False
@@ -5476,7 +5476,7 @@ class SocialEngine:
         except Exception as ice_exc:
             if throttle.allow(f"icebreak.verify_error.{bid}", window=1800.0):
                 logger.warning(
-                    f"[autonomous_social][{bid}] 群 {gid} 破冰验收器异常，本轮拒发: {ice_exc}"
+                    f"[proactive_social][{bid}] 群 {gid} 破冰验收器异常，本轮拒发: {ice_exc}"
                     + throttle.summary(f"icebreak.verify_error.{bid}")
                 )
             return _group_gate_block(
@@ -5488,7 +5488,7 @@ class SocialEngine:
             self._m["last_rejected"] = str(bad_text)[:200]
             if throttle.allow(f"icebreak.rejected.{bid}", window=1800.0):
                 logger.info(
-                    f"[autonomous_social][{bid}] 群 {gid} 破冰验收不过，未发送：{ice_why}｜"
+                    f"[proactive_social][{bid}] 群 {gid} 破冰验收不过，未发送：{ice_why}｜"
                     f"原文：{str(bad_text)[:120]!r}"
                     + throttle.summary(f"icebreak.rejected.{bid}")
                 )
@@ -5508,7 +5508,7 @@ class SocialEngine:
             )
         except Exception as _ul_exc:
             _used_lines = []
-            logger.debug(f"[autonomous_social] 取本群已用素材失败（不影响发送）: {_ul_exc}")
+            logger.debug(f"[proactive_social] 取本群已用素材失败（不影响发送）: {_ul_exc}")
         _spoken: List[str] = []
         try:
             # v2.2.12：窗口内她在本群说过的正文（含心流接话与连发补发）。
@@ -5517,7 +5517,7 @@ class SocialEngine:
             )
         except Exception as _sp_exc:
             _spoken = []
-            logger.debug(f"[autonomous_social] 取本群已说正文失败（不影响发送）: {_sp_exc}")
+            logger.debug(f"[proactive_social] 取本群已说正文失败（不影响发送）: {_sp_exc}")
         _gp_issue = _group_proactive_issue(
             segments,
             used_lines=_used_lines,
@@ -5548,12 +5548,12 @@ class SocialEngine:
                         bid, gid, self._time() + _PERMANENT_DEAD_SECONDS, err
                     )
                     logger.warning(
-                        f"[autonomous_social] 群 {gid}（bid={bid}）平台报告已不在群/群不存在，"
+                        f"[proactive_social] 群 {gid}（bid={bid}）平台报告已不在群/群不存在，"
                         f"破冰/话头永久隔离（群里有人说话才恢复）：{err}"
                     )
                     return False
                 self.state.block_group(bid, gid, self._time() + SEND_BLOCK_HOURS * 3600.0, err)
-                logger.warning(f"[autonomous_social] 群 {gid}（bid={bid}）破冰发送失败，隔离 {SEND_BLOCK_HOURS}h：{err}")
+                logger.warning(f"[proactive_social] 群 {gid}（bid={bid}）破冰发送失败，隔离 {SEND_BLOCK_HOURS}h：{err}")
             else:
                 # 非「发不了」的失败（被禁言、群被风控、ActionFailed 1200）原来**一点
                 # 退避都不记**，于是下一轮心跳又给这个群写一遍完整 LLM、又失败一次。
@@ -5580,7 +5580,7 @@ class SocialEngine:
             self.state.group(bid, gid)["fail_count"] = 0
         except Exception as exc:
             # P3-14：发送记账失败不致命，但静默会让「失败计数一直不清」查不出原因。
-            logger.debug(f"[autonomous_social] 清群 {gid} 发送失败计数失败: {exc}")
+            logger.debug(f"[proactive_social] 清群 {gid} 发送失败计数失败: {exc}")
         sent_ts = self._time()
         day = self._moment_of(bid, sent_ts).strftime("%Y-%m-%d")
         if mode == "icebreak":
@@ -5650,7 +5650,7 @@ class SocialEngine:
                     )
         except Exception as exc:
             # 记账失败不该让已经发出去的消息变成「发送失败」。
-            logger.debug(f"[autonomous_social] 群 {gid} 发送记账失败: {exc}")
+            logger.debug(f"[proactive_social] 群 {gid} 发送记账失败: {exc}")
         await self._persist_state()
         mode_label = {"icebreak": "破冰", "topic": "起话头", "silence_followup": "静默续接"}.get(mode, "群发言")
         self.log(f"群 {gid} {mode_label}→ {segments[0]}")
@@ -5687,12 +5687,12 @@ class SocialEngine:
             try:
                 core_facade.reset()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 重置门面缓存失败: {exc}")
+                logger.debug(f"[proactive_social] 重置门面缓存失败: {exc}")
             # 只在「上回还活着」时打一次：持续失效时每轮都打等于刷屏
             # （线上一天 3241 次重复就是这么来的）。
             if getattr(self, "_facade_last_alive", True):
                 logger.info(
-                    "[autonomous_social] 门面的 Core 实例已失效（Core 可能重载过），重新解析"
+                    "[proactive_social] 门面的 Core 实例已失效（Core 可能重载过），重新解析"
                 )
         try:
             facade = core_facade.find_core_facade(self.context)
@@ -5740,7 +5740,7 @@ class SocialEngine:
             try:
                 alive = bool(probe(facade))
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 门面存活探测失败（按可用处理）: {exc}")
+                logger.debug(f"[proactive_social] 门面存活探测失败（按可用处理）: {exc}")
                 alive = True
         else:
             # 兼容 `probe()` 尚未落地的中间态：直接用门面自己的入口。
@@ -5798,7 +5798,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("core.read_root", window=600.0):
                 logger.warning(
-                    f"[autonomous_social] 读取 Core 状态失败: {exc}"
+                    f"[proactive_social] 读取 Core 状态失败: {exc}"
                     + throttle.summary("core.read_root")
                 )
             return None
@@ -5859,7 +5859,7 @@ class SocialEngine:
                               allow_legacy_bid=route.allow_legacy_bid)
             return self.core.bot_self_state(bid, **kwargs)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 读取 {bid} 身体状态失败: {exc}")
+            logger.debug(f"[proactive_social] 读取 {bid} 身体状态失败: {exc}")
             return None
 
     def _facade_body(self, bid: str, *, uid: str = "") -> Optional[Dict[str, Any]]:
@@ -6337,7 +6337,7 @@ class SocialEngine:
                     body = SocialEngine._body_state(self, bid, root) if root else None
                     self._remember_clock(bid, body)
                 except Exception as exc:
-                    logger.debug(f"[autonomous_social] 刷新 {bid} 时区失败: {exc}")
+                    logger.debug(f"[proactive_social] 刷新 {bid} 时区失败: {exc}")
 
     # ─── 念头结算与选人 ───────────────────────────────
 
@@ -6590,7 +6590,7 @@ class SocialEngine:
                             affection = snap.get("affection")
                             self._sync_peer_said(u, snap.get("said"))
                     except Exception as e:
-                        logger.debug(f"[autonomous_social] 加载用户 {uid} Core 快照失败: {e}")
+                        logger.debug(f"[proactive_social] 加载用户 {uid} Core 快照失败: {e}")
                 # 特别关心：关系够近就自动认定并落盘（v1.28.17）。
                 # 认定后不吃「她在睡 / 安静时段 / 社交能量低」的念头折价——
                 # 那正是用户说的「明明关系好却被系统强制睡觉」。
@@ -6668,7 +6668,7 @@ class SocialEngine:
                     )
                 if throttle.allow(f"settle.user.{bid}.{uid}"):
                     logger.warning(
-                        f"[autonomous_social][{bid}] 结算用户 {uid} 的念头出错，本轮跳过"
+                        f"[proactive_social][{bid}] 结算用户 {uid} 的念头出错，本轮跳过"
                         f"这个人（其它用户照常）：{e}"
                         + throttle.summary(f"settle.user.{bid}.{uid}")
                     )
@@ -7079,7 +7079,7 @@ class SocialEngine:
         try:
             return SocialEngine._quiet_state_inner(self, bid, now)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 安静时段判定失败（按不安静处理）: {exc}")
+            logger.debug(f"[proactive_social] 安静时段判定失败（按不安静处理）: {exc}")
             return False, ""
     def _quiet_state_inner(self, bid: str, now: float) -> Tuple[bool, str]:
         """这一刻算不算安静时段、为什么——**唯一**判定入口（实现）。
@@ -7106,7 +7106,7 @@ class SocialEngine:
             # 面板时区继续只用于 Core 的城市小时（city_hour），不再平移本机口径。
             local_hour = int(time.localtime(now).tm_hour)
         except (TypeError, ValueError, OSError, OverflowError) as exc:
-            logger.debug(f"[autonomous_social] 取本机小时失败: {exc}")
+            logger.debug(f"[proactive_social] 取本机小时失败: {exc}")
         # Core 的生物钟夜是「她那边几点」，只能按 Core 给的城市偏移算：
         # 这里要是跟着 _moment_of 走（v2.1.1 起优先插件时区），她的 23–7 会被
         # 平移成操作者的 23–7，夜窗闸整条错位。
@@ -7118,7 +7118,7 @@ class SocialEngine:
             if city_offset is not None:
                 city_hour = city_now(now, city_offset).hour
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取 {bid} 的城市小时失败（退回本机）: {exc}")
+            logger.debug(f"[proactive_social] 取 {bid} 的城市小时失败（退回本机）: {exc}")
             city_hour = local_hour
         return quiet_decision(
             local_hour,
@@ -7137,7 +7137,7 @@ class SocialEngine:
             return bool(SocialEngine._quiet_state(self, bid, now)[0])
         except Exception as exc:
             # 判定本身出错时按「不安静」处理：把整台插件永久静音比偶尔多发一条更难查。
-            logger.debug(f"[autonomous_social] 安静时段判定失败（按不安静处理）: {exc}")
+            logger.debug(f"[proactive_social] 安静时段判定失败（按不安静处理）: {exc}")
             return False
 
     def _quiet_overlap(self, bid: str, start_ts: float, end_ts: float) -> float:
@@ -7149,7 +7149,7 @@ class SocialEngine:
         try:
             return float(SocialEngine._quiet_overlap_inner(self, bid, start_ts, end_ts))
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 安静时段重叠计算失败（按 0 处理）: {exc}")
+            logger.debug(f"[proactive_social] 安静时段重叠计算失败（按 0 处理）: {exc}")
             return 0.0
 
     @staticmethod
@@ -7258,7 +7258,7 @@ class SocialEngine:
                 start_ts, end_ts, self.cfg.quiet_start, self.cfg.quiet_end, cfg_offset
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 计算安静时段重叠失败: {exc}")
+            logger.debug(f"[proactive_social] 计算安静时段重叠失败: {exc}")
         if core_on and bool(getattr(self.cfg, "quiet_use_core_night", True)):
             window = self._night_windows.get(SocialEngine._clock_key(self, bid))
             if window:
@@ -7281,11 +7281,11 @@ class SocialEngine:
                             )
                         except Exception as exc:
                             logger.debug(
-                                f"[autonomous_social] 计算安静时段交集失败（按 0 处理）: {exc}"
+                                f"[proactive_social] 计算安静时段交集失败（按 0 处理）: {exc}"
                             )
                         total += max(0.0, _core_overlap)
                     except Exception as exc:
-                        logger.debug(f"[autonomous_social] 计算 Core 夜间重叠失败: {exc}")
+                        logger.debug(f"[proactive_social] 计算 Core 夜间重叠失败: {exc}")
         return total
 
     def _quiet_now(self, bid: str, hour: int) -> bool:
@@ -7328,7 +7328,7 @@ class SocialEngine:
             user[f"{prefix}_tries"] = 0
             self.state.mark_dirty()
             logger.info(
-                f"[autonomous_social] 「{text[:20]}」重试 {CUE_MAX_TRIES} 次仍没发成，作废不再试"
+                f"[proactive_social] 「{text[:20]}」重试 {CUE_MAX_TRIES} 次仍没发成，作废不再试"
             )
             return
         user[f"{prefix}_retry_at"] = self._time() + CUE_RETRY_DELAY_SECONDS
@@ -7352,7 +7352,7 @@ class SocialEngine:
         if tries > CUE_MAX_TRIES:
             self._drop_loop(u, str(item.get("about", "")))
             logger.info(
-                f"[autonomous_social] 「{str(item.get('about', ''))[:20]}」"
+                f"[proactive_social] 「{str(item.get('about', ''))[:20]}」"
                 f"重试 {CUE_MAX_TRIES} 次仍没问出去，这件不再问了"
             )
             return
@@ -7619,7 +7619,7 @@ class SocialEngine:
                     # 昨天那份不再冒充「今天」；trace 里的明细还留着，回放仍可用。
                     self._gate_day = today
         except Exception as exc:  # pragma: no cover - 状态坏掉时按空处理
-            logger.debug(f"[autonomous_social] 接回闸门原因码失败（按空处理）: {exc}")
+            logger.debug(f"[proactive_social] 接回闸门原因码失败（按空处理）: {exc}")
 
     def _persist_gate_state(self) -> None:
         """把 trace/计数同步进 state.json 的内存数据，交给现有 flush/save 落盘。
@@ -7638,7 +7638,7 @@ class SocialEngine:
             data["_gate_counts"] = {"day": self._gate_day, "counts": dict(self._gate_counts)}
             self.state.mark_dirty()
         except Exception as exc:  # pragma: no cover - 记账失败不影响发送判定
-            logger.debug(f"[autonomous_social] 记录闸门原因码失败: {exc}")
+            logger.debug(f"[proactive_social] 记录闸门原因码失败: {exc}")
 
     def _record_gate(
         self, code: str, text: str, detail: Optional[Dict[str, Any]] = None
@@ -7664,7 +7664,7 @@ class SocialEngine:
             # 这一步失败只丢一条记录，不影响「已经拦下」这个事实。
             SocialEngine._intent_trace(self, "blocked", code=_code, detail=str(text or ""))
         except Exception as exc:  # pragma: no cover - fail-open
-            logger.debug(f"[autonomous_social] 记录闸门原因失败: {exc}")
+            logger.debug(f"[proactive_social] 记录闸门原因失败: {exc}")
 
     def _intent_trace(
         self,
@@ -7710,7 +7710,7 @@ class SocialEngine:
                 text=text,
             )
         except Exception as exc:  # pragma: no cover - 记账失败不影响发送
-            logger.debug(f"[autonomous_social] 记录裁决失败: {exc}")
+            logger.debug(f"[proactive_social] 记录裁决失败: {exc}")
 
     def _blocked(self, code: str, text: str, **detail: Any) -> Tuple[bool, str]:
         """记一道闸并返回 `(False, 原文案)`。
@@ -8078,12 +8078,12 @@ class SocialEngine:
                 hour = self._moment_of(bid, now).hour
             except Exception as exc:
                 hour = 0
-                logger.debug(f"[autonomous_social] gate_reason 取本地小时失败: {exc}")
+                logger.debug(f"[proactive_social] gate_reason 取本地小时失败: {exc}")
             if not _waive_quiet and _body_asleep(body):
                 return "她正在睡觉"
             # v4.0.0：作息不再是「这个点不能说话」的硬闸（见普通分支同处的说明）。
             # 这里只留一行排障日志，把 hour 用掉。
-            logger.debug(f"[autonomous_social] 特别关心 gate 参考小时 {hour}（作息不拦）")
+            logger.debug(f"[proactive_social] 特别关心 gate 参考小时 {hour}（作息不拦）")
             # 放宽的是「对方没动静 / 她在睡 / 安静时段」，**不是**「你刚说完她插一句」。
             # 线上反馈的「接不上话、纯瞎发」有一半是这条：人还在聊，新话题就顶上来了。
             seen = _num(u.get("last_seen", 0) or 0)
@@ -8113,7 +8113,7 @@ class SocialEngine:
             try:
                 snap = SocialEngine._core_snapshot(self, bid, uid)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] gate_reason 读 Core 快照失败: {exc}")
+                logger.debug(f"[proactive_social] gate_reason 读 Core 快照失败: {exc}")
         if isinstance(snap, dict):
             mood = snap.get("mood") if isinstance(snap.get("mood"), dict) else {}
             try:
@@ -8158,7 +8158,7 @@ class SocialEngine:
             hour = self._moment_of(bid, now).hour
         except Exception as exc:
             hour = 0
-            logger.debug(f"[autonomous_social] gate_reason 取本地小时失败: {exc}")
+            logger.debug(f"[proactive_social] gate_reason 取本地小时失败: {exc}")
         # v4.0.0：作息画像不再是一道硬闸。
         #
         # 原来这里命中 RHYTHM_OFF 就 return，一条都不发——可样本只有 4 条时，
@@ -8166,7 +8166,7 @@ class SocialEngine:
         # 而用户看到的只是「她白天从来不说话」，还会以为插件坏了。
         # 作息仍然有用，但它该影响的是**念头攒多快**（desire.settle 的 rhythm 系数，
         # OFF=0.48，等于把冲动压到一半），不是「能不能说」。
-        logger.debug(f"[autonomous_social] gate 参考小时 {hour}（作息不拦）")
+        logger.debug(f"[proactive_social] gate 参考小时 {hour}（作息不拦）")
         if SocialEngine._quiet_at(self, bid, now):
             return "现在是安静时段"
         return ""
@@ -8437,7 +8437,7 @@ class SocialEngine:
         if deadline is not None and time.monotonic() > deadline:
             if not warned:
                 logger.debug(
-                    f"[autonomous_social] {bid} 接话挑人超过 "
+                    f"[proactive_social] {bid} 接话挑人超过 "
                     f"{_THREAD_PICK_BUDGET:.1f}s 预算，本轮不再计算安静时段顺延"
                 )
             return continue_max, True
@@ -9183,7 +9183,7 @@ class SocialEngine:
                 tz_offset_minutes=self._clock_offset_for(bid),
             )
         except Exception as e:
-            logger.debug(f"[autonomous_social] 冲动层判断失败（{uid}）：{e}")
+            logger.debug(f"[proactive_social] 冲动层判断失败（{uid}）：{e}")
             return None
 
     def _report_from_anchor(
@@ -9429,7 +9429,7 @@ class SocialEngine:
         except Exception as e:
             if throttle.allow(f"persona.read.{bid or '-'}"):
                 logger.warning(
-                    f"[autonomous_social] 人格设定读取失败，改用默认口吻: {e}"
+                    f"[proactive_social] 人格设定读取失败，改用默认口吻: {e}"
                     + throttle.summary(f"persona.read.{bid or '-'}")
                 )
             return "", ""
@@ -9475,7 +9475,7 @@ class SocialEngine:
                         ):
                             ready += 1
                 except Exception as exc:
-                    logger.warning(f"[autonomous_social][{bid}] dry-run 结算出错: {exc}")
+                    logger.warning(f"[proactive_social][{bid}] dry-run 结算出错: {exc}")
         # 自检自己也会「结算」一次，但它不代表心跳真的跑过。原来直接覆盖
         # `last_settled`，于是 `/社交自检` 里永远只能说「刚刚」，上一次真实心跳
         # 是什么时候被永久抹掉了——面板于是没法回答「这链路是刚跑过还是三天前」。
@@ -9486,7 +9486,7 @@ class SocialEngine:
         self._m["last_failure"] = "" if ready else "dry-run：暂时没有攒够念头的人（正常）"
         self._persist_metrics()
         logger.info(
-            f"[autonomous_social] dry-run 完成：{total} 人，{ready} 人念头已够"
+            f"[proactive_social] dry-run 完成：{total} 人，{ready} 人念头已够"
             f"（没有发送，也没有调用模型）"
         )
         return self._m
@@ -9538,7 +9538,7 @@ class SocialEngine:
             # P3-14：关键路径（Core 时钟）的静默吞异常至少留一条限流 debug。
             if throttle.allow("core.refresh_clocks", window=600.0):
                 logger.debug(
-                    f"[autonomous_social] 本轮刷新时区失败（沿用上次时区）: {exc}"
+                    f"[proactive_social] 本轮刷新时区失败（沿用上次时区）: {exc}"
                     + throttle.summary("core.refresh_clocks")
                 )
         self._round_skips = {}
@@ -9590,7 +9590,7 @@ class SocialEngine:
                 # 降频：第 1、2 轮各一条，之后按 2/4/8/16… 轮一条，封顶 128 轮。
                 if n <= 2 or (n & (n - 1)) == 0 or n % 128 == 0:
                     logger.warning(
-                        f"[autonomous_social][{scope}] LLM 仍处于熔断中"
+                        f"[proactive_social][{scope}] LLM 仍处于熔断中"
                         f"（已连续 {mins} 分钟，连续失败 {info.get('streak', 0)} 次，"
                         f"档位={kind}），本轮 {len(bots)} 个角色的候选全部不尝试。"
                         f"这是连续第 {n} 个空转轮。"
@@ -9675,12 +9675,12 @@ class SocialEngine:
                             )
                         except Exception as e:
                             logger.debug(
-                                f"[autonomous_social][{bid}] 安静时段结算念头失败: {e}"
+                                f"[proactive_social][{bid}] 安静时段结算念头失败: {e}"
                             )
                         self._round_skips["安静时段"] = (
                             self._round_skips.get("安静时段", 0) + 1
                         )
-                        logger.debug(f"[autonomous_social][{bid}] 本轮不发：{_q_why}")
+                        logger.debug(f"[proactive_social][{bid}] 本轮不发：{_q_why}")
                         continue
                 # 冷落计数与 Core 无关，只看本插件的账本。放在 bot_state 判断里的话，
                 # Core 装着但该角色还没进它 state.json 时会恒为 0，然后把这个 0 写回
@@ -9717,7 +9717,7 @@ class SocialEngine:
                             _directed_now_uids
                         )
                         logger.info(
-                            f"[autonomous_social][{bid}] 定向池命中 "
+                            f"[proactive_social][{bid}] 定向池命中 "
                             + "、".join(
                                 f"{_du}(念头 {_duu:.2f})"
                                 for _du, _duu in _directed_now
@@ -9761,7 +9761,7 @@ class SocialEngine:
                             # 逐人一行的话，一轮里有几十上百个人都走这条（念头够了但手上
                             # 没有一件具体的事）。归到本轮汇总的「没由头」里。
                             self._round_skips["没由头"] = self._round_skips.get("没由头", 0) + 1
-                            logger.debug(f"[autonomous_social] {uid} 念头到了但没由头，不找话说")
+                            logger.debug(f"[proactive_social] {uid} 念头到了但没由头，不找话说")
                             continue
                         # v4.1.0 报备：这一轮派生出「正在…」且与上次报备不同时，
                         # 单独排一条报备。排在建 job 的最前面——对方要知道她去忙了，
@@ -9793,7 +9793,7 @@ class SocialEngine:
                 except Exception as e:
                     if throttle.allow(f"bot.round.{bid}"):
                         logger.warning(
-                            f"[autonomous_social][{bid}] 本轮结算出错，这个角色这轮不参与"
+                            f"[proactive_social][{bid}] 本轮结算出错，这个角色这轮不参与"
                             f"（其它角色照常）：{e}" + throttle.summary(f"bot.round.{bid}")
                         )
 
@@ -10039,7 +10039,7 @@ class SocialEngine:
                 # **逐人的结果只进 debug**。这行原来是 `self.log()`，而 `self.log()`
                 # 在 cfg.debug=true 时走 INFO——线上就是它把日志刷成 550 行一轮。
                 # 详细状态仍可从 /自主社交状态 的「最近决定」里看到，不必靠日志。
-                logger.debug(f"[autonomous_social] {note}{uid} → {result}")
+                logger.debug(f"[proactive_social] {note}{uid} → {result}")
             if not sent:
                 # 模型自己否决的另记在 veto_total；这里记的是「这一条最终没发出去」。
                 # 两者会重叠，但方向不同：一个说「她不想说」，一个说「没发成」。
@@ -10227,7 +10227,7 @@ class SocialEngine:
                 _u["report_activity_at"] = _at
                 self.state.mark_dirty()
             except Exception as e:
-                logger.debug(f"[autonomous_social] 记报备失败（{_uid}）：{e}")
+                logger.debug(f"[proactive_social] 记报备失败（{_uid}）：{e}")
 
         for bid, uid, u, _rep in reports:
             if budget.get(bid, 0) <= 0:
@@ -10239,7 +10239,7 @@ class SocialEngine:
                 self._count_block(why)
                 _cat = self._block_category(why)
                 self._round_skips[_cat] = self._round_skips.get(_cat, 0) + 1
-                logger.debug(f"[autonomous_social] 该报备但没说（{uid}）：{why}")
+                logger.debug(f"[proactive_social] 该报备但没说（{uid}）：{why}")
                 continue
             jobs.append(job_of(
                 bid, uid, u, 0.0,
@@ -10268,7 +10268,7 @@ class SocialEngine:
                 # `_round_skips` 的注释）。按分类聚到本轮汇总里。
                 _cat = self._block_category(why)
                 self._round_skips[_cat] = self._round_skips.get(_cat, 0) + 1
-                logger.debug(f"[autonomous_social] 有由头但没说（{uid}）：{why}")
+                logger.debug(f"[proactive_social] 有由头但没说（{uid}）：{why}")
                 continue
             jobs.append(job_of(
                 bid, uid, u, urge,
@@ -10317,7 +10317,7 @@ class SocialEngine:
                 )
                 self.state.mark_dirty()
             except Exception as e:
-                logger.debug(f"[autonomous_social] 记任性配额失败（{_uid}）：{e}")
+                logger.debug(f"[proactive_social] 记任性配额失败（{_uid}）：{e}")
 
         for bid, uid, u, imp in impulses:
             if budget.get(bid, 0) <= 0:
@@ -10329,7 +10329,7 @@ class SocialEngine:
                 self._count_block(why)
                 _cat = self._block_category(why)
                 self._round_skips[_cat] = self._round_skips.get(_cat, 0) + 1
-                logger.debug(f"[autonomous_social] 想说话但没说（{uid}）：{why}")
+                logger.debug(f"[proactive_social] 想说话但没说（{uid}）：{why}")
                 continue
             _label = str(imp.get("label") or "")
             jobs.append(job_of(
@@ -10410,7 +10410,7 @@ class SocialEngine:
             infra_down["on"] = True
             if throttle.allow("round.llm_backoff", window=600.0):
                 logger.warning(
-                    f"[autonomous_social] LLM 处于失败退避中（还剩 {int(backoff_left)} 秒），"
+                    f"[proactive_social] LLM 处于失败退避中（还剩 {int(backoff_left)} 秒），"
                     f"本轮 {len(jobs)} 个候选全部跳过，不逐个重试"
                     + throttle.summary("round.llm_backoff")
                 )
@@ -10460,7 +10460,7 @@ class SocialEngine:
         skipped = sum(skipped_no_attempt.values())
         if round_stats["jobs"] or skipped or _skip_text:
             logger.info(
-                f"[autonomous_social] 本轮候选 {round_stats['jobs']} 个，"
+                f"[proactive_social] 本轮候选 {round_stats['jobs']} 个，"
                 f"尝试 {round_stats['attempts']} 次，发出 {round_stats['sent']} 条，"
                 f"模型否决 {round_stats['vetoed']} 条，"
                 f"其它未发 {round_stats['other']} 条"
@@ -10599,7 +10599,7 @@ class SocialEngine:
             pending["state"] = "generated" if body else "generation_empty"
             self.state.mark_dirty()
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 模拟生成状态记录失败: {exc}")
+            logger.debug(f"[proactive_social] 模拟生成状态记录失败: {exc}")
 
     def _reap_pending_simulated(self, now: Optional[float] = None) -> int:
         """把长时间未确认的模拟触发标为 timeout；不伪造 SENT、不退款重试。"""
@@ -10633,7 +10633,7 @@ class SocialEngine:
             except Exception:
                 pass
             logger.warning(
-                f"[autonomous_social] 模拟触发等待真实出站确认超时（{uid}），"
+                f"[proactive_social] 模拟触发等待真实出站确认超时（{uid}），"
                 "保持结果未知，不记为已发送"
             )
         return marked
@@ -10663,7 +10663,7 @@ class SocialEngine:
             pending = user.get("pending_simulated")
             if not isinstance(pending, dict):
                 logger.warning(
-                    f"[autonomous_social] 模拟出站没有待确认触发记录，跳过记账（避免重复）：{uid}"
+                    f"[proactive_social] 模拟出站没有待确认触发记录，跳过记账（避免重复）：{uid}"
                 )
                 return
             pending_tid = str(pending.get("thought_id") or "")
@@ -10672,7 +10672,7 @@ class SocialEngine:
                 pending_tid and meta_tid and pending_tid != meta_tid
             ):
                 logger.warning(
-                    f"[autonomous_social] 模拟出站与待确认触发不匹配，跳过记账：{uid}"
+                    f"[proactive_social] 模拟出站与待确认触发不匹配，跳过记账：{uid}"
                 )
                 return
             summary = str(meta.get("summary") or "").strip()
@@ -10689,7 +10689,7 @@ class SocialEngine:
                     store_text=self.cfg.store_message_text,
                 )
             except Exception as exc:
-                logger.warning(f"[autonomous_social] 模拟主动消息记账失败: {exc}")
+                logger.warning(f"[proactive_social] 模拟主动消息记账失败: {exc}")
                 return
             # 记账成功即消费待确认标记；重复回调到这里会因没有 pending 被跳过。
             try:
@@ -10736,7 +10736,7 @@ class SocialEngine:
                 if isinstance(_item, dict):
                     _item["last_surfaced_at"] = now
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 未完话头写入失败: {exc}")
+                logger.debug(f"[proactive_social] 未完话头写入失败: {exc}")
             try:
                 user.pop("pending_simulated", None)
             except Exception:
@@ -10817,7 +10817,7 @@ class SocialEngine:
             bid, uid = SocialEngine._card_identity(target)
             return SocialEngine._collect_cards(self, bid, uid, at=at, limit=limit)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取证据卡失败（按空卡处理）: {exc}")
+            logger.debug(f"[proactive_social] 取证据卡失败（按空卡处理）: {exc}")
             return []
 
     async def _evidence_cards(
@@ -10853,7 +10853,7 @@ class SocialEngine:
             self._cards_cache = cards
             return list(cards)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取证据卡失败（按空卡处理）: {exc}")
+            logger.debug(f"[proactive_social] 取证据卡失败（按空卡处理）: {exc}")
             return []
 
     def _collect_cards(
@@ -10879,7 +10879,7 @@ class SocialEngine:
         try:
             facade = self._core_facade()
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取门面失败（证据卡按无处理）: {exc}")
+            logger.debug(f"[proactive_social] 取门面失败（证据卡按无处理）: {exc}")
             facade = None
         for name in ("opportunities", "materials"):
             fn = getattr(facade, name, None) if facade is not None else None
@@ -10888,7 +10888,7 @@ class SocialEngine:
             try:
                 raw_cards = fn(bid)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 门面 {name}() 失败: {exc}")
+                logger.debug(f"[proactive_social] 门面 {name}() 失败: {exc}")
                 continue
             cards.extend(
                 SocialEngine._normalize_cards(
@@ -10904,7 +10904,7 @@ class SocialEngine:
                 if root:
                     user_core = SocialEngine._core_snapshot(self, bid, uid, root=root)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 读 Core 快照失败（证据卡按无处理）: {exc}")
+                logger.debug(f"[proactive_social] 读 Core 快照失败（证据卡按无处理）: {exc}")
                 user_core = None
             if isinstance(user_core, dict):
                 block_fn = getattr(anchors, "contract_blocks", None)
@@ -10919,7 +10919,7 @@ class SocialEngine:
                                 )
                             )
                     except Exception as exc:
-                        logger.debug(f"[autonomous_social] 契约证据卡解析失败: {exc}")
+                        logger.debug(f"[proactive_social] 契约证据卡解析失败: {exc}")
 
         # 3) **真实说过的原话**（v3.0.0）。门面/契约都没给够时，把她和这个人
         #    最近的对话原文补成带方向的证据卡：以前这六句只进规划器、不进证据，
@@ -10930,7 +10930,7 @@ class SocialEngine:
                     SocialEngine._cards_from_conversation(self, bid, uid, at=at, limit=limit)
                 )
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 对话原文转证据卡失败（按无处理）: {exc}")
+                logger.debug(f"[proactive_social] 对话原文转证据卡失败（按无处理）: {exc}")
 
         # 去重（同一张卡可能同时从门面与契约来）后截断。
         seen = set()
@@ -11047,7 +11047,7 @@ class SocialEngine:
         try:
             user = self.state.find_user(bid, uid)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取用户状态失败（对话卡按无处理）: {exc}")
+            logger.debug(f"[proactive_social] 取用户状态失败（对话卡按无处理）: {exc}")
             return []
         if not isinstance(user, dict):
             return []
@@ -11098,14 +11098,14 @@ class SocialEngine:
         try:
             user = self.state.user(bid, uid)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取用户状态失败（由头卡按无处理）: {exc}")
+            logger.debug(f"[proactive_social] 取用户状态失败（由头卡按无处理）: {exc}")
             return []
         if not isinstance(user, dict):
             return []
         try:
             rows = anchors.live_anchors(user, at, limit=max(1, int(limit or 5)))
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取本地由头失败（按无处理）: {exc}")
+            logger.debug(f"[proactive_social] 取本地由头失败（按无处理）: {exc}")
             return []
         cards: List[Dict[str, Any]] = []
         for anchor in rows or ():
@@ -11148,13 +11148,13 @@ class SocialEngine:
             if hit:
                 return "refusal_detected", hit
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 拒答闸不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 拒答闸不可用，停止发送: {exc}")
             return "safety_gate_unavailable", "拒答检查暂时不可用"
         try:
             if guards.duplicate_inflight(text, inflight, window_seconds=1800.0):
                 return "duplicate_inflight", "和在途未确认的那条太像"
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 在途重复闸不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 在途重复闸不可用，停止发送: {exc}")
             return "duplicate_gate_unavailable", "无法确认是否会重复发送"
         try:
             facts = list(getattr(plan, "facts", None) or []) if plan is not None else []
@@ -11167,7 +11167,7 @@ class SocialEngine:
                         "%d/%d 条规划事实未获证据支持" % (len(said), len(facts)),
                     )
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 规划事实闸不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 规划事实闸不可用，停止发送: {exc}")
             return "evidence_gate_unavailable", "无法核对规划事实"
         try:
             result = grounded_claims(text, cards)
@@ -11176,7 +11176,7 @@ class SocialEngine:
                 detail = "；".join(missing[:3]) or "正文含未获证据支持的具体事实"
                 return "evidence_missing", detail[:160]
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 正文事实核验器不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 正文事实核验器不可用，停止发送: {exc}")
             return "evidence_gate_unavailable", "正文事实核验暂时不可用"
         return "", ""
 
@@ -11194,7 +11194,7 @@ class SocialEngine:
             except TypeError as exc:
                 if "repair" not in str(exc):
                     raise
-                logger.debug(f"[autonomous_social] 生成器不支持 repair，按原样重调: {exc}")
+                logger.debug(f"[proactive_social] 生成器不支持 repair，按原样重调: {exc}")
         return await decider(*args, **kwargs)
 
     async def _decide_proactive(
@@ -11233,7 +11233,7 @@ class SocialEngine:
             try:
                 cards = await SocialEngine._evidence_cards(self, bid, uid=uid, at=now)
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 证据卡获取异常（按空卡）: {exc}")
+                logger.debug(f"[proactive_social] 证据卡获取异常（按空卡）: {exc}")
                 cards = []
             if not cards:
                 # 只是观测：空卡不是失败，规划侧会显式告诉模型「手里没有证据」。
@@ -11251,7 +11251,7 @@ class SocialEngine:
             except Exception as e:
                 if throttle.allow(f"speak.plan.{bid}"):
                     logger.warning(
-                        f"[autonomous_social] 规划路径失败，退回单次决定: {type(e).__name__}: {e}"
+                        f"[proactive_social] 规划路径失败，退回单次决定: {type(e).__name__}: {e}"
                         + throttle.summary(f"speak.plan.{bid}")
                     )
             if decision is not None:
@@ -11268,7 +11268,7 @@ class SocialEngine:
         except Exception as e:
             if throttle.allow(f"speak.decide.{bid}"):
                 logger.warning(
-                    f"[autonomous_social] LLM 调用失败（provider 取到了但请求挂了）: {type(e).__name__}: {e}"
+                    f"[proactive_social] LLM 调用失败（provider 取到了但请求挂了）: {type(e).__name__}: {e}"
                     + throttle.summary(f"speak.decide.{bid}")
                 )
             decision = None
@@ -11323,7 +11323,7 @@ class SocialEngine:
             if callable(mark):
                 mark()
         except Exception as exc:  # pragma: no cover - 记账失败不影响发送
-            logger.debug(f"[autonomous_social] 投递账本写入失败（忽略）: {exc}")
+            logger.debug(f"[proactive_social] 投递账本写入失败（忽略）: {exc}")
 
     def _delivery_rows(
         self, bid: str, uid: str, *, now: float, window: float = DELIVERY_LEDGER_WINDOW
@@ -11373,7 +11373,7 @@ class SocialEngine:
             if len(rows) > 32:
                 del rows[:-32]
         except Exception as exc:  # pragma: no cover
-            logger.debug(f"[autonomous_social] 平台事件记账失败（忽略）: {exc}")
+            logger.debug(f"[proactive_social] 平台事件记账失败（忽略）: {exc}")
 
     def _platform_circuit(self, now: Optional[float] = None) -> Tuple[bool, str]:
         """平台级熔断：返回 (是否熔断中, 中文原因)。模块缺失/异常一律不熔断。"""
@@ -11392,7 +11392,7 @@ class SocialEngine:
                 f"熔断中，还要 {int(left / 60)} 分钟"
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 平台熔断判定失败（按放行）: {exc}")
+            logger.debug(f"[proactive_social] 平台熔断判定失败（按放行）: {exc}")
             return False, ""
 
     def _note_platform_failure(self, bid: str, err: str) -> None:
@@ -11420,14 +11420,14 @@ class SocialEngine:
             state = mod.circuit_state(self._platform_events(), at)
             if state.get("open") and throttle.allow(f"send.circuit.{bid or '-'}"):
                 logger.error(
-                    f"[autonomous_social][{bid or '默认'}] 平台连续拒发"
+                    f"[proactive_social][{bid or '默认'}] 平台连续拒发"
                     f"（{int(state.get('recent') or 0)} 次），熔断 "
                     f"{int(float(state.get('cooldown_seconds') or 0) / 3600)} 小时，"
                     f"期间不生成任何内容：{str(err or '')[:120]}"
                     + throttle.summary(f"send.circuit.{bid or '-'}")
                 )
         except Exception as exc:  # pragma: no cover
-            logger.debug(f"[autonomous_social] 平台熔断开启失败（忽略）: {exc}")
+            logger.debug(f"[proactive_social] 平台熔断开启失败（忽略）: {exc}")
 
     def _rhythm_gate(self, bid: str, uid: str, *, now: float) -> Tuple[str, str]:
         """连发收口：返回 (原因码, 中文原因)，空串=放行。
@@ -11460,7 +11460,7 @@ class SocialEngine:
                 )
             return "", ""
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 连发收口判定不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 连发收口判定不可用，停止发送: {exc}")
             return "rhythm_unavailable", "发送节奏状态暂时无法确认"
 
     def _budget_gate(self, bid: str, uid: str, *, now: float) -> Tuple[bool, str]:
@@ -11479,7 +11479,7 @@ class SocialEngine:
                 f"{int(occupancy.get('limit') or 0)}），等回执再发"
             )
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 投递预算判定不可用，停止发送: {exc}")
+            logger.warning(f"[proactive_social] 投递预算判定不可用，停止发送: {exc}")
             return True, "投递预算状态暂时无法确认"
 
     @staticmethod
@@ -11559,7 +11559,7 @@ class SocialEngine:
             except Exception as exc:
                 if throttle.allow(f"speak.tools.{bid or '-'}"):
                     logger.warning(
-                        f"[autonomous_social] 工具循环失败，退回普通生成: {exc}"
+                        f"[proactive_social] 工具循环失败，退回普通生成: {exc}"
                         + throttle.summary(f"speak.tools.{bid or '-'}")
                     )
         return await self.generator.generate(
@@ -11706,7 +11706,7 @@ class SocialEngine:
         except Exception as exc:
             if throttle.allow("observe.repair_failed"):
                 logger.warning(
-                    f"[autonomous_social] 修复用户记录失败（{bid}/{uid}）: {exc}"
+                    f"[proactive_social] 修复用户记录失败（{bid}/{uid}）: {exc}"
                     + throttle.summary("observe.repair_failed")
                 )
         return False
@@ -11736,7 +11736,7 @@ class SocialEngine:
             # 写盘失败每轮都可能发生（磁盘满/权限），限流日志避免刷屏。
             if throttle.allow("engine.persist_failed"):
                 logger.warning(
-                    f"[autonomous_social] 状态落盘失败（不打断本轮）: {exc}"
+                    f"[proactive_social] 状态落盘失败（不打断本轮）: {exc}"
                     + throttle.summary("engine.persist_failed")
                 )
         return False
@@ -11866,7 +11866,7 @@ class SocialEngine:
                 return ""
             _q_now, _q_why = SocialEngine._quiet_state(self, bid, self._time())
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 手动触发的安静时段判定失败（放行）: {exc}")
+            logger.debug(f"[proactive_social] 手动触发的安静时段判定失败（放行）: {exc}")
             return ""
         if not _q_now:
             return ""
@@ -12093,7 +12093,7 @@ class SocialEngine:
                 if isinstance(_hr, dict) and self.state.infra_hold(_hr):
                     _held_total += 1
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 统计基础设施保留失败: {exc}")
+            logger.debug(f"[proactive_social] 统计基础设施保留失败: {exc}")
             _held_total = 0
         _lines.append(f"- 基础设施保留：{_held_total} 个候选")
         _held_this = isinstance(_hold, dict) and bool(_hold.get("code"))
@@ -12294,7 +12294,7 @@ class SocialEngine:
                 # 宁可这个人这一轮不选，也不能绕过。
                 if throttle.allow(f"intimacy.gate.{bid}"):
                     logger.warning(
-                        f"[autonomous_social][{bid}] {uid} 的闸门判断出错，"
+                        f"[proactive_social][{bid}] {uid} 的闸门判断出错，"
                         f"跳过这个人（不绕过闸门）：{e}"
                         + throttle.summary(f"intimacy.gate.{bid}")
                     )
@@ -12525,7 +12525,7 @@ class SocialEngine:
                 self, bid, uid, at=at, limit=5, dropped=dropped, background=background
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 预览取证据卡失败: {exc}")
+            logger.debug(f"[proactive_social] 预览取证据卡失败: {exc}")
             cards, dropped, background = [], [], []
         # v3.0.6：_collect_cards 把背景卡接在 live 后面，这里分成两段念：
         # 能当证据的、只能顺话头的。
@@ -12606,7 +12606,7 @@ class SocialEngine:
             if callable(fn):
                 issue = fn()
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 取生成诊断失败: {exc}")
+            logger.debug(f"[proactive_social] 取生成诊断失败: {exc}")
         if not isinstance(issue, dict) or not issue:
             return (
                 "（预览没生成出正文：模型这次没给可用文本，也没有留下失败码，"
@@ -12755,7 +12755,7 @@ class SocialEngine:
                 except Exception as e:
                     # 构造是**纯本地**操作，失败就确定没发出去，回退纯文本是安全的。
                     logger.warning(
-                        f"[autonomous_social] MessageChain 构造失败，回退纯文本: {e}"
+                        f"[proactive_social] MessageChain 构造失败，回退纯文本: {e}"
                     )
                     chain = None
             if chain is not None:
@@ -12782,7 +12782,7 @@ class SocialEngine:
                     # 本地/类型层面的问题（多半是这版 AstrBot 不认 MessageChain 这个参数），
                     # 消息不可能已经发出去 —— **只有这几类**才回退纯文本。
                     logger.warning(
-                        f"[autonomous_social] MessageChain 不被接受，回退纯文本: {e}"
+                        f"[proactive_social] MessageChain 不被接受，回退纯文本: {e}"
                     )
                 except Exception as e:
                     _err_text = str(e)
@@ -12930,7 +12930,7 @@ class SocialEngine:
                 persona_id=_pid,
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 权限矩阵解析异常（按旧行为放行）: {exc}")
+            logger.debug(f"[proactive_social] 权限矩阵解析异常（按旧行为放行）: {exc}")
             return "", ""
         _source = str(getattr(policy, "source", "") or "")
         if _source == "conflict" or str(getattr(policy, "level", "") or "") == "" and _source == "conflict":
@@ -12950,7 +12950,7 @@ class SocialEngine:
             return "care_policy_quiet", f"权限矩阵：这个角色对这个人暂时静默{_suffix}"
         if level == "reply_only":
             return "care_policy_reply_only", f"权限矩阵：这个角色对这个人只回话、不主动{_suffix}"
-        logger.debug(f"[autonomous_social] 权限矩阵出现未知等级 {level!r}（按旧行为放行）")
+        logger.debug(f"[proactive_social] 权限矩阵出现未知等级 {level!r}（按旧行为放行）")
         return "", ""
 
     def _private_proactive_gate(
@@ -13031,10 +13031,10 @@ class SocialEngine:
                 self, now, bid=bid, uid=uid, u=u
             )
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 私聊主动间隔判定异常（放行）: {exc}")
+            logger.debug(f"[proactive_social] 私聊主动间隔判定异常（放行）: {exc}")
             return ""
         if _text:
-            logger.debug(f"[autonomous_social] 私聊主动间隔拦截（{_code}）: {_text}")
+            logger.debug(f"[proactive_social] 私聊主动间隔拦截（{_code}）: {_text}")
         return _text
 
     async def _send_with_retry(
@@ -13112,7 +13112,7 @@ class SocialEngine:
                         _detail = f"{type(e).__name__}（无消息，通常是适配器未就绪或连接抖动）"
                     if throttle.allow(f"send.unknown.{bid or '-'}"):
                         logger.warning(
-                            f"[autonomous_social] 发送结果未知（不重试，避免重复投递）: {_detail}"
+                            f"[proactive_social] 发送结果未知（不重试，避免重复投递）: {_detail}"
                             + throttle.summary(f"send.unknown.{bid or '-'}")
                         )
                     self._note_send_failure(bid, last_err, peer_unreachable)
@@ -13132,7 +13132,7 @@ class SocialEngine:
             elif throttle.allow(f"send.failed.{bid or '-'}"):
                 _retried = f"（已重试{SEND_RETRY_COUNT}次）" if SEND_RETRY_COUNT else ""
                 logger.warning(
-                    f"[autonomous_social] 发送失败{_retried}: {last_err}"
+                    f"[proactive_social] 发送失败{_retried}: {last_err}"
                     + throttle.summary(f"send.failed.{bid or '-'}")
                 )
         self._note_send_failure(bid, last_err, peer_unreachable)
@@ -13193,7 +13193,7 @@ class SocialEngine:
         # 节流 key 带 bid：A 的故障不该把 B 的熔断日志一起静默掉
         if throttle.allow(f"send.breaker.{bid or '-'}"):
             logger.error(
-                f"[autonomous_social][{bid or '默认'}] 连续 {slot['streak']} 次发不出去，"
+                f"[proactive_social][{bid or '默认'}] 连续 {slot['streak']} 次发不出去，"
                 f"暂停生成 {int(delay / 60)} 分钟（到期自动恢复，期间一条 token 都不花）："
                 f"{err or '原因未知'}" + throttle.summary(f"send.breaker.{bid or '-'}")
             )
@@ -13204,7 +13204,7 @@ class SocialEngine:
         slot = self._breaker_slot(bid)
         if slot.get("streak"):
             logger.info(
-                f"[autonomous_social][{bid or '默认'}] 发送已恢复"
+                f"[proactive_social][{bid or '默认'}] 发送已恢复"
                 f"（此前连续失败 {slot['streak']} 次），主动消息继续"
             )
         # 只清自己那一格：以前是「任何一次成功就全局清零」，于是 B 每发成一条就把 A
@@ -13430,7 +13430,7 @@ class SocialEngine:
                             bid, uid, self._time() + _PERMANENT_DEAD_SECONDS, err
                         )
                         logger.warning(
-                            f"[autonomous_social] {uid}（bid={bid}）连发补发时平台报告"
+                            f"[proactive_social] {uid}（bid={bid}）连发补发时平台报告"
                             f"目标已不存在，永久丢弃：{err}"
                         )
                     return
@@ -13444,7 +13444,7 @@ class SocialEngine:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.warning(f"[autonomous_social] 连发补充失败: {e}")
+            logger.warning(f"[proactive_social] 连发补充失败: {e}")
 
     def _schedule_group_burst(
         self, bid: str, gid: str, umo: str, rest: List[str],
@@ -13516,7 +13516,7 @@ class SocialEngine:
                             bid, gid, self._time() + _PERMANENT_DEAD_SECONDS, err
                         )
                         logger.warning(
-                            f"[autonomous_social] 群 {gid}（bid={bid}）心流连发补发时平台报告"
+                            f"[proactive_social] 群 {gid}（bid={bid}）心流连发补发时平台报告"
                             f"已不在群，永久隔离：{err}"
                         )
                     return
@@ -13530,7 +13530,7 @@ class SocialEngine:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.warning(f"[autonomous_social] 群心流连发补充失败: {e}")
+            logger.warning(f"[proactive_social] 群心流连发补充失败: {e}")
 
     # ─── 后台循环 ───────────────────────────────────────
 
@@ -13563,7 +13563,7 @@ class SocialEngine:
                     )
                     if throttle.allow("seed.no_db"):
                         logger.warning(
-                            f"[autonomous_social] {import_diag}"
+                            f"[proactive_social] {import_diag}"
                             + throttle.summary("seed.no_db")
                         )
                 rows = await asyncio.to_thread(
@@ -13595,7 +13595,7 @@ class SocialEngine:
                     )
                 )
                 logger.info(
-                    f"[autonomous_social] 播种用户：新导入/新增 {added} 人"
+                    f"[proactive_social] 播种用户：新导入/新增 {added} 人"
                     f"（历史导入{'开' if self.cfg.history_ingest else '关'}，"
                     f"名单 {n_list} 人）"
                 )
@@ -13604,7 +13604,7 @@ class SocialEngine:
                 self._last_import_note = import_diag
         except Exception as e:
             self._last_import_note = f"最近一次导入：失败 {e}"
-            logger.warning(f"[autonomous_social] 播种用户失败: {e}")
+            logger.warning(f"[proactive_social] 播种用户失败: {e}")
 
     def _prune_expired(self) -> None:
         """每小时最多扫一次，把长期不活跃用户的历史正文从状态文件里清掉。
@@ -13620,10 +13620,10 @@ class SocialEngine:
             _samples_pruned = self.state.prune_group_samples(_sample_days, now)
             if _samples_pruned:
                 logger.info(
-                    f"[autonomous_social] 已清理 {_samples_pruned} 条过期或无效群聊正文样本"
+                    f"[proactive_social] 已清理 {_samples_pruned} 条过期或无效群聊正文样本"
                 )
         except Exception as e:
-            logger.warning(f"[autonomous_social] 群聊正文样本清理失败: {e}")
+            logger.warning(f"[proactive_social] 群聊正文样本清理失败: {e}")
         # 永久删除：很久不说话、她发过去也没人回的会话，连记录一起丢掉（私聊 + 群）。
         # 放在历史清理**之前**：清完历史就分不清它当初到底有没有人回过。
         try:
@@ -13645,27 +13645,27 @@ class SocialEngine:
                     self.state.mark_dirty()
                     self._m["purged_sessions_total"] = int(self._m.get("purged_sessions_total", 0)) + _gone
                     logger.info(
-                        f"[autonomous_social] 已永久删除 {_gone} 个长期不回（超过 {int(_days)} 天且无回复）的会话"
+                        f"[proactive_social] 已永久删除 {_gone} 个长期不回（超过 {int(_days)} 天且无回复）的会话"
                     )
         except Exception as e:
-            logger.warning(f"[autonomous_social] 永久删除长期不回的会话失败: {e}")
+            logger.warning(f"[proactive_social] 永久删除长期不回的会话失败: {e}")
 
         try:
             pruned = self.state.prune_expired(self.cfg.user_retention_days, now)
         except Exception as e:
-            logger.warning(f"[autonomous_social] 过期数据清理失败: {e}")
+            logger.warning(f"[proactive_social] 过期数据清理失败: {e}")
             return
         if pruned:
             logger.info(
-                f"[autonomous_social] 已清理 {pruned} 个长期不活跃用户的历史对话数据"
+                f"[proactive_social] 已清理 {pruned} 个长期不活跃用户的历史对话数据"
             )
         # 长期没见消息的群（被踢/退群/解散）连样本一起丢，也确保不再对它破冰
         try:
             gone = self.state.prune_stale_groups(self.cfg.group_stale_days, now)
             if gone:
-                logger.info(f"[autonomous_social] 已清理 {gone} 个长期不活跃的群（很可能已不在群）")
+                logger.info(f"[proactive_social] 已清理 {gone} 个长期不活跃的群（很可能已不在群）")
         except Exception as e:
-            logger.warning(f"[autonomous_social] 群数据清理失败: {e}")
+            logger.warning(f"[proactive_social] 群数据清理失败: {e}")
         self._prune_user_locks()
 
     def _prune_user_locks(self) -> int:
@@ -13717,7 +13717,7 @@ class SocialEngine:
             except Exception as exc:  # noqa: BLE001 - 退到原始字典扫描，别整轮不清理
                 if throttle.allow("locks.prune.fallback", window=600.0):
                     logger.warning(
-                        "[autonomous_social] 清理用户锁时读取用户表失败，"
+                        "[proactive_social] 清理用户锁时读取用户表失败，"
                         f"改用原始记录扫描: {_exc_text(exc)}"
                     )
         bots = getattr(self.state, "data", None)
@@ -13743,14 +13743,14 @@ class SocialEngine:
 
     async def run(self) -> None:
         """后台主循环。"""
-        logger.info("[autonomous_social] 后台循环已启动")
+        logger.info("[proactive_social] 后台循环已启动")
         # v2.2.36：时区配错不会报错、只会让她「活在你的昨天/明天」，启动时喊一次。
         try:
             _tz_note = self._tz_mismatch_note()
         except Exception:
             _tz_note = ""
         if _tz_note:
-            logger.warning("[autonomous_social] " + _tz_note)
+            logger.warning("[proactive_social] " + _tz_note)
         # P2-11：这两步原来在 while 的 try 之外。`_prune_expired` 要遍历所有用户，
         # `_heartbeat_range` 要读配置；任一步抛异常（某条记录字段类型不对、配置被改成
         # 坏值）run() 就永久退出，而 main.py 没有重启逻辑——插件看着还在，后台再也
@@ -13763,7 +13763,7 @@ class SocialEngine:
         except Exception as warm_exc:
             if throttle.allow("loop.warmup_failed"):
                 logger.warning(
-                    f"[autonomous_social] 启动预热失败（先用默认心跳区间继续）: {warm_exc}"
+                    f"[proactive_social] 启动预热失败（先用默认心跳区间继续）: {warm_exc}"
                     + throttle.summary("loop.warmup_failed")
                 )
         # 连续异常时的退避：原来不管三七二十一 sleep(30) 就再来一轮，
@@ -13787,18 +13787,18 @@ class SocialEngine:
                 await self.try_once()
                 crash_streak = 0
             except asyncio.CancelledError:
-                logger.info("[autonomous_social] 后台循环被取消")
+                logger.info("[proactive_social] 后台循环被取消")
                 raise
             except Exception as e:
                 crash_streak += 1
                 if throttle.allow("loop.crash"):
                     logger.warning(
-                        f"[autonomous_social] 后台循环异常（连续 {crash_streak} 次）: {e}"
+                        f"[proactive_social] 后台循环异常（连续 {crash_streak} 次）: {e}"
                         + throttle.summary("loop.crash")
                     )
                 # 30s → 2min → 8min → 封顶 30min
                 await asyncio.sleep(min(1800.0, 30.0 * (4 ** min(crash_streak - 1, 6))))
-        logger.info("[autonomous_social] 后台循环已退出")
+        logger.info("[proactive_social] 后台循环已退出")
 
     # ─── 状态展示 ───────────────────────────────────────
 
@@ -13919,7 +13919,7 @@ class SocialEngine:
         try:
             SocialEngine._core_facade(self)  # 触发存活探测 / 热重载后自动重连（P2-08/P2-09）
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 状态页刷新门面状态失败: {exc}")
+            logger.debug(f"[proactive_social] 状态页刷新门面状态失败: {exc}")
         info = core_facade.status()
         if info.get("connected"):
             caps_list = list(info.get("capabilities") or [])
@@ -13961,7 +13961,7 @@ class SocialEngine:
             try:
                 health = health_fn()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] provider 预检失败（退回回显）: {exc}")
+                logger.debug(f"[proactive_social] provider 预检失败（退回回显）: {exc}")
                 health = None
             if isinstance(health, dict):
                 detail = str(health.get("detail") or "").replace("\n", " ").strip()
@@ -14079,7 +14079,7 @@ class SocialEngine:
                     ) or ""
                 ).strip()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] memory_bridge.memory_status_text() 失败: {exc}")
+                logger.debug(f"[proactive_social] memory_bridge.memory_status_text() 失败: {exc}")
                 _lines = ""
             if _lines:
                 # 面板是「- 」开头的单条，续行对齐两个空格，别把整段挤成一坨。
@@ -14089,7 +14089,7 @@ class SocialEngine:
             try:
                 _lines = str(_scoped_text(enabled=enabled) or "").strip()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] memory_bridge.status_text() 失败: {exc}")
+                logger.debug(f"[proactive_social] memory_bridge.status_text() 失败: {exc}")
                 _lines = ""
             if _lines:
                 return _lines.replace("\n", "\n  ")
@@ -14097,13 +14097,13 @@ class SocialEngine:
         try:
             bridge = SocialEngine._memory_bridge(self)  # 会按 TTL 重试，见该方法
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 解析记忆桥失败: {exc}")
+            logger.debug(f"[proactive_social] 解析记忆桥失败: {exc}")
         text_fn = getattr(memory_bridge, "status_text", None)
         if callable(text_fn):
             try:
                 line = str(text_fn(enabled=True) or "").strip()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] memory_bridge.status_text() 失败: {exc}")
+                logger.debug(f"[proactive_social] memory_bridge.status_text() 失败: {exc}")
                 line = ""
             if line:
                 return line
@@ -14112,7 +14112,7 @@ class SocialEngine:
             try:
                 info = status_fn()
             except Exception as exc:
-                logger.debug(f"[autonomous_social] memory_bridge.status() 失败: {exc}")
+                logger.debug(f"[proactive_social] memory_bridge.status() 失败: {exc}")
                 info = None
             if isinstance(info, dict):
                 state = str(info.get("state") or "").strip()
@@ -14246,7 +14246,7 @@ class SocialEngine:
                     rec["gap"] = round(max(0.0, float(ts) - _t), 1)
             rec["last"] = {"bid": str(bid or ""), "uid": str(uid or ""), "ts": float(ts)}
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 跨角色放行计数失败: {exc}")
+            logger.debug(f"[proactive_social] 跨角色放行计数失败: {exc}")
 
     def _metrics_text(self) -> str:
         """运行指标：回答「她到底跑起来没、卡在哪」。
@@ -14417,7 +14417,7 @@ class SocialEngine:
         try:
             gr = self.gate_report()
         except Exception as exc:  # 展示失败不能把整页状态带崩
-            logger.debug(f"[autonomous_social] 原因码汇总失败（跳过展示）: {exc}")
+            logger.debug(f"[proactive_social] 原因码汇总失败（跳过展示）: {exc}")
             return ""
         if not isinstance(gr, dict):
             return ""
@@ -14939,7 +14939,7 @@ class SocialEngine:
             except Exception as exc:  # noqa: BLE001 - 退到原始字典扫描
                 if throttle.allow("panel.user_rows.fallback", window=600.0):
                     logger.warning(
-                        "[autonomous_social] 面板读取用户表失败，改用原始记录扫描: "
+                        "[proactive_social] 面板读取用户表失败，改用原始记录扫描: "
                         + _exc_text(exc)
                     )
         for bid, bot in self._bot_items():

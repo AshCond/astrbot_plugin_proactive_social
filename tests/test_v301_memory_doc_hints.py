@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 _ROOT = Path(__file__).resolve().parent.parent
 if not (_ROOT / "_conf_schema.json").is_file():
-    _ROOT = _ROOT / "astrbot_plugin_autonomous_social"
+    _ROOT = _ROOT / "astrbot_plugin_proactive_social"
 if "astrbot.api" not in sys.modules:
     _astrbot = sys.modules.setdefault("astrbot", types.ModuleType("astrbot"))
     _api = types.ModuleType("astrbot.api")

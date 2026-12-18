@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_autonomous_social"
+PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_proactive_social"
 sys.path.insert(0, str(PLUGIN_ROOT))
 
 from social.closing import (  # noqa: E402

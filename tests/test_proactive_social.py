@@ -19,14 +19,14 @@ from unittest import TestCase as _TC
 from pathlib import Path
 
 # 插件根目录。两种摆法都认：
-#   · 开发时：tests/ 在工作区根，插件在旁边 → parent.parent / "astrbot_plugin_autonomous_social"
+#   · 开发时：tests/ 在工作区根，插件在旁边 → parent.parent / "astrbot_plugin_proactive_social"
 #   · 打包后：tests/ 就在插件里面            → parent.parent 本身就是插件根
 #     （Core 那边 473 项测试是随包发布的，social 这边也改成一样，所以两种摆法都得能跑）
 _HERE = Path(__file__).resolve().parent
 if (_HERE.parent / "_conf_schema.json").is_file():
     PLUGIN_ROOT = _HERE.parent                     # tests/ 就在插件里
 else:
-    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_autonomous_social"
+    PLUGIN_ROOT = _HERE.parent / "astrbot_plugin_proactive_social"
 
 
 # ─── 最小 astrbot 桩 ──────────────────────────────────────────────
@@ -45,7 +45,7 @@ def _install_stub(message_chain=_FakeMessageChain):
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_test")
+    api.logger = logging.getLogger("proactive_social_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = message_chain
     api.event = event
@@ -4030,7 +4030,7 @@ class TestMemoryBridge(unittest.TestCase):
         _run(memory_bridge.write_proactive(_B(), "u1", "在吗", umo="umo", ts=123.0))
         self.assertEqual(seen.get("user_id"), "u1")
         self.assertIn("在吗", seen.get("content", ""))
-        self.assertEqual(seen.get("source_plugin"), "astrbot_plugin_autonomous_social")
+        self.assertEqual(seen.get("source_plugin"), "astrbot_plugin_proactive_social")
 
     def test_engine_switch_off_returns_none(self):
         class _E:

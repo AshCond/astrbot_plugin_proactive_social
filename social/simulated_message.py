@@ -183,22 +183,22 @@ async def deliver(
         try:
             event.is_wake = True
         except Exception as exc:
-            logger.debug(f"[autonomous_social][simulated:set_wake] {type(exc).__name__}: {exc}")
+            logger.debug(f"[proactive_social][simulated:set_wake] {type(exc).__name__}: {exc}")
         try:
             event.is_at_or_wake_command = True
         except Exception as exc:
-            logger.debug(f"[autonomous_social][simulated:set_at_wake] {type(exc).__name__}: {exc}")
+            logger.debug(f"[proactive_social][simulated:set_at_wake] {type(exc).__name__}: {exc}")
         setter = getattr(event, "set_extra", None)
         if callable(setter):
             try:
                 setter(SIM_EXTRA, True)
             except Exception as exc:
-                logger.debug(f"[autonomous_social][simulated:set_extra] {type(exc).__name__}: {exc}")
+                logger.debug(f"[proactive_social][simulated:set_extra] {type(exc).__name__}: {exc}")
             if meta:
                 try:
                     setter(SIM_META, dict(meta))
                 except Exception as exc:
-                    logger.debug(f"[autonomous_social][simulated:set_meta] {type(exc).__name__}: {exc}")
+                    logger.debug(f"[proactive_social][simulated:set_meta] {type(exc).__name__}: {exc}")
         else:
             extras = getattr(event, "_extras", None)
             if isinstance(extras, dict):

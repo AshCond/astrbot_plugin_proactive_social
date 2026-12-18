@@ -51,7 +51,7 @@ async def _conversation_persona_id(context: Any, umo: str) -> Optional[str]:
         conv = await conv_mgr.get_conversation(umo, cid)
         return getattr(conv, "persona_id", None) if conv else None
     except Exception as exc:
-        logger.debug(f"[autonomous_social] 读取会话人格失败，改用默认人格: {exc}")
+        logger.debug(f"[proactive_social] 读取会话人格失败，改用默认人格: {exc}")
         return None
 
 
@@ -115,14 +115,14 @@ async def _resolve_effective(persona_mgr: Any, context: Any, umo: str) -> Any:
                 if resolved[1]:
                     return resolved[1]
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 生效人格解析失败，改用默认人格: {exc}")
+            logger.debug(f"[proactive_social] 生效人格解析失败，改用默认人格: {exc}")
 
     default_getter = getattr(persona_mgr, "get_default_persona_v3", None)
     if default_getter is not None:
         try:
             return await default_getter(umo)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 默认人格读取失败: {exc}")
+            logger.debug(f"[proactive_social] 默认人格读取失败: {exc}")
 
     return getattr(persona_mgr, "selected_default_persona_v3", None)
 
@@ -154,19 +154,19 @@ async def resolve_persona(context: Any, umo: str, cfg: Any = None) -> Tuple[str,
     if persona_mgr is None:
         # 这个 AstrBot 版本没有 persona_manager：主动消息会退回插件默认口吻，可能破坏角色风格。
         # 记一条方便真机定位“没读到人设”到底是哪一步断的。
-        logger.info("[autonomous_social] context 上没有 persona_manager，主动消息取不到人设，退回默认口吻")
+        logger.info("[proactive_social] context 上没有 persona_manager，主动消息取不到人设，退回默认口吻")
         return "", ""
 
     try:
         persona = await _resolve_effective(persona_mgr, context, umo)
     except Exception as exc:
-        logger.warning(f"[autonomous_social] 读取 AstrBot 人格设定失败: {exc}")
+        logger.warning(f"[proactive_social] 读取 AstrBot 人格设定失败: {exc}")
         return "", ""
 
     if not persona:
         # 解析链走完什么都没拿到（会话未绑人格且无全局默认，或显式标了不用人格）：
         # 同样记一条，否则主人只看到“没取到人设”却不知道是没绑还是没配。
-        logger.info(f"[autonomous_social] 会话 {umo} 没解析到生效人格（未绑人格/无默认/显式不用），主动消息退回默认口吻")
+        logger.info(f"[proactive_social] 会话 {umo} 没解析到生效人格（未绑人格/无默认/显式不用），主动消息退回默认口吻")
         return "", ""
 
     # 平台名兜底（v2.2.49 起默认关）：umo 前缀就是平台名（`露娜:GroupMessage:…`），
@@ -211,7 +211,7 @@ async def resolve_persona_id(context: Any, umo: str, cfg: Any = None) -> str:
                     return selected
                 return ""
         except Exception as exc:
-            logger.debug(f"[autonomous_social] persona ID 解析失败: {exc}")
+            logger.debug(f"[proactive_social] persona ID 解析失败: {exc}")
     # Older APIs may not provide the resolver, but an explicit conversation ID
     # still supplies positive evidence. Never substitute a display/default ID.
     return "" if conversation_id == NO_PERSONA_MARKER else conversation_id
@@ -239,7 +239,7 @@ async def _prefer_platform_persona(persona_mgr: Any, umo: str, persona: Any) -> 
             return persona
         if not _persona_prompt(cand):
             return persona
-        logger.info(f"[autonomous_social] 会话 {umo} 未绑人格，按平台名取用「{platform_name}」")
+        logger.info(f"[proactive_social] 会话 {umo} 未绑人格，按平台名取用「{platform_name}」")
         return cand
     except Exception:
         return persona

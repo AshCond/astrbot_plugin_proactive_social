@@ -3,7 +3,7 @@
 v1.28.1 被上架自动安全审核退回，唯一必改项就是这个。审核原文点名的两处：
 `social/config.py:21-23` 与 `social/memory_bridge.py:35-37` —— 它们在
 `try: from astrbot.api import logger` 失败时回退 `import logging;
-logging.getLogger("autonomous_social")`。规则明确要求 logger 必须且只能从
+logging.getLogger("proactive_social")`。规则明确要求 logger 必须且只能从
 `astrbot.api` 导入、严禁使用内置 logging 模块。
 
 审核同时说明：插件本就只在 AstrBot 内运行，该回退分支实际永远走不到；本仓库
@@ -27,7 +27,7 @@ _HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = (
     _HERE.parent
     if (_HERE.parent / "_conf_schema.json").is_file()
-    else _HERE.parent / "astrbot_plugin_autonomous_social"
+    else _HERE.parent / "astrbot_plugin_proactive_social"
 )
 LOG_MODULE = "logging"
 

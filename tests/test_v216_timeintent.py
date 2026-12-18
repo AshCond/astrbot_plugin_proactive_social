@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_autonomous_social"
+PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_proactive_social"
 _MODULE_PATH = PLUGIN_ROOT / "social" / "timeintent.py"
 
 # 直接按文件路径加载：timeintent 零依赖，不必为了它去桩一个 astrbot 包

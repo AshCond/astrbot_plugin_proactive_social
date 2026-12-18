@@ -29,7 +29,7 @@ if str(_PLUGIN_ROOT) not in sys.path:
 if "astrbot" not in sys.modules:
     _astrbot = types.ModuleType("astrbot")
     _api = types.ModuleType("astrbot.api")
-    _api.logger = logging.getLogger("autonomous_social_v501_platform_scope_test")
+    _api.logger = logging.getLogger("proactive_social_v501_platform_scope_test")
     _astrbot.api = _api
     sys.modules.update({"astrbot": _astrbot, "astrbot.api": _api})
 

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_autonomous_social"
+PLUGIN_ROOT = _HERE.parent if (_HERE.parent / "_conf_schema.json").is_file() else _HERE.parent / "astrbot_plugin_proactive_social"
 
 
 def _install_stub():
@@ -20,7 +20,7 @@ def _install_stub():
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_v12748_test")
+    api.logger = logging.getLogger("proactive_social_v12748_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = object
     api.event = event

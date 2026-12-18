@@ -1,5 +1,5 @@
-name: astrbot_plugin_autonomous_social
-display_name: 自主拟人伴侣
+name: astrbot_plugin_proactive_social
+display_name: 主动社交
 short_desc: 她有自己的日程和冲动。想说就说，忙了会报备，想你了会主动找。
 desc: |
   让角色真正主动起来：早上带细节打招呼，对方不说话也能自然续上，忙了会说一声「我去做某事，回来找你」。
@@ -7,9 +7,9 @@ desc: |
   她记得约定、会引用共同经历，关系近了会撒娇、会吃醋、会说想你。不依赖你先开口，也不把自己锁成高冷同事。
 
   可单独使用；装上「人形化核心伴侣」后，主动消息会带上她的身体、日程和情绪，更像一个有生活的人。普通回复仍走原有链路，本插件只负责主动那一侧。
-version: "5.0.1"
+version: "5.0.2"
 author: 娜莉灵
-repo: https://github.com/AshCond/astrbot_plugin_autonomous_social
+repo: https://github.com/AshCond/astrbot_plugin_proactive_social
 astrbot_version: ">4.27.5"
 support_platforms:
   - aiocqhttp

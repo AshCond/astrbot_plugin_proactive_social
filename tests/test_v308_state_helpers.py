@@ -22,7 +22,7 @@ _HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = (
     _HERE.parent
     if (_HERE.parent / "_conf_schema.json").is_file()
-    else _HERE.parent / "astrbot_plugin_autonomous_social"
+    else _HERE.parent / "astrbot_plugin_proactive_social"
 )
 
 
@@ -31,7 +31,7 @@ def _install_stub() -> None:
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_v308_test")
+    api.logger = logging.getLogger("proactive_social_v308_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = object
     star = types.ModuleType("astrbot.api.star")

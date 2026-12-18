@@ -42,7 +42,7 @@ except Exception:
         from astrbot.api.event import filter as _filter_mod  # type: ignore[assignment]
         after_message_sent = getattr(_filter_mod, "after_message_sent", None)
     except Exception as _e:
-        logger.info(f"[autonomous_social] 未找到 after_message_sent 钩子（{_e}），追问会变弱")
+        logger.info(f"[proactive_social] 未找到 after_message_sent 钩子（{_e}），追问会变弱")
         after_message_sent = None
 
 if after_message_sent is None:
@@ -124,7 +124,7 @@ from .social.history_ingest import umo_kind
 from .social.identity import session_instance, usable_account
 
 # 插件数据子目录
-DATA_SUBDIR = ("plugin_data", "astrbot_plugin_autonomous_social")
+DATA_SUBDIR = ("plugin_data", "astrbot_plugin_proactive_social")
 _UNCONFIRMED_COMMAND_SCOPE = "无法确认当前机器人的账号或会话所属平台，本次指令未执行。"
 
 
@@ -168,11 +168,11 @@ class AutonomousSocial(Star):
             )
             if hints:
                 logger.info(
-                    "[autonomous_social] 以下配置仍停在本插件旧版本的默认值上（插件不会替你改，"
+                    "[proactive_social] 以下配置仍停在本插件旧版本的默认值上（插件不会替你改，"
                     "想跟新版节奏就在面板里自行调整）：" + "；".join(hints)
                 )
         except Exception as e:
-            logger.warning(f"[autonomous_social] 检查旧默认值失败（不影响运行）: {e}")
+            logger.warning(f"[proactive_social] 检查旧默认值失败（不影响运行）: {e}")
 
         self._engine = SocialEngine(
             context=context,
@@ -232,10 +232,10 @@ class AutonomousSocial(Star):
     async def _start_engine(self):
         """启动社交引擎和后台任务。"""
         if self._engine is None:
-            logger.error("[autonomous_social] 引擎未初始化，无法启动")
+            logger.error("[proactive_social] 引擎未初始化，无法启动")
             return
         if self._task is not None and not self._task.done():
-            logger.warning("[autonomous_social] 后台循环已在运行，跳过重复启动")
+            logger.warning("[proactive_social] 后台循环已在运行，跳过重复启动")
             return
 
         try:
@@ -244,24 +244,24 @@ class AutonomousSocial(Star):
                 self._engine.run(),
                 name="autonomous-social-loop",
             )
-            logger.info(f"[autonomous_social] v{__version__} 已启动")
+            logger.info(f"[proactive_social] v{__version__} 已启动")
             # v3.0.7：启动就把配置风险念一遍。升级后用户不会主动跑 /配置自检，
             # 而「special_care_targets 没配」「strict 开着」这类事只会表现成
             # 「怎么不说话了」。只读摘要，不改配置、不探活。
             try:
                 for line in self._engine.startup_summary():
-                    logger.info(f"[autonomous_social] {line}")
+                    logger.info(f"[proactive_social] {line}")
             except Exception as exc:
-                logger.debug(f"[autonomous_social] 启动摘要输出失败: {exc}")
+                logger.debug(f"[proactive_social] 启动摘要输出失败: {exc}")
             if self._engine.cfg.track_own_replies and not HOOK_AFTER_SENT:
                 logger.warning(
-                    "[autonomous_social] 这个 AstrBot 版本没有 after_message_sent 钩子，"
+                    "[proactive_social] 这个 AstrBot 版本没有 after_message_sent 钩子，"
                     "插件看不到 bot 自己说过的话：追问会退化成只按对方最后那句判断。"
                     "升级 AstrBot 到 4.x 后重开插件即可。"
                 )
 
         except Exception as e:
-            logger.error(f"[autonomous_social] 启动失败: {e}")
+            logger.error(f"[proactive_social] 启动失败: {e}")
             raise
 
     # ─── 事件处理 ───────────────────────────────────────
@@ -274,7 +274,7 @@ class AutonomousSocial(Star):
         try:
             await self._engine.observe(event)
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 观察消息失败: {exc}")
+            logger.warning(f"[proactive_social] 观察消息失败: {exc}")
 
     @event_message_type(_GROUP_MESSAGE, priority=EVENT_PRIORITY_GROUP_AIR)
     async def group_air_message(self, event: AstrMessageEvent):
@@ -288,7 +288,7 @@ class AutonomousSocial(Star):
         try:
             await self._engine.group_air_turn(event)
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 群读空气处理异常: {exc}")
+            logger.debug(f"[proactive_social] 群读空气处理异常: {exc}")
 
     @after_message_sent()
     async def observe_outgoing(self, event: AstrMessageEvent):
@@ -304,7 +304,7 @@ class AutonomousSocial(Star):
         try:
             await self._engine.note_spoken(event)
         except Exception as exc:
-            logger.warning(f"[autonomous_social] 记录已发送消息失败: {exc}")
+            logger.warning(f"[proactive_social] 记录已发送消息失败: {exc}")
 
     @on_llm_response()
     async def note_generation(self, event: AstrMessageEvent, response):
@@ -314,7 +314,7 @@ class AutonomousSocial(Star):
         try:
             self._engine.note_generation(event, _response_text(response))
         except Exception as exc:
-            logger.debug(f"[autonomous_social] 记录模型生成结果失败: {exc}")
+            logger.debug(f"[proactive_social] 记录模型生成结果失败: {exc}")
 
     async def tidy_outgoing(self, event: AstrMessageEvent):
         """普通对话回复保持原样，不由插件改写。"""
@@ -332,7 +332,7 @@ class AutonomousSocial(Star):
         if not allowed:
             if self._is_group(event):
                 # 群里不回应：拒绝本身会告诉所有群成员「这里有个能用的指令」
-                logger.info(f"[autonomous_social] 忽略群内查看状态：{why}")
+                logger.info(f"[proactive_social] 忽略群内查看状态：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -352,7 +352,7 @@ class AutonomousSocial(Star):
             else:
                 text = await self._engine.status_text(bid="", uid="")
         except Exception as e:
-            logger.error(f"[autonomous_social] 获取状态失败: {e}")
+            logger.error(f"[proactive_social] 获取状态失败: {e}")
             yield event.plain_result(f"获取状态失败: {e}")
             return
         yield event.plain_result(text + "\n" + self._permission_text(event))
@@ -371,14 +371,14 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内查裁决：{why}")
+                logger.info(f"[proactive_social] 忽略群内查裁决：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
         try:
             text = self._why_report(event)
         except Exception as e:
-            logger.error(f"[autonomous_social] 读取裁决记录失败: {e}")
+            logger.error(f"[proactive_social] 读取裁决记录失败: {e}")
             yield event.plain_result(f"读取裁决记录失败: {e}")
             return
         yield event.plain_result(text + "\n" + self._permission_text(event))
@@ -397,7 +397,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内 asc 面板：{why}")
+                logger.info(f"[proactive_social] 忽略群内 asc 面板：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -409,7 +409,7 @@ class AutonomousSocial(Star):
             try:
                 text = self._why_report(event)
             except Exception as e:
-                logger.error(f"[autonomous_social] 读取裁决记录失败: {e}")
+                logger.error(f"[proactive_social] 读取裁决记录失败: {e}")
                 yield event.plain_result(f"读取裁决记录失败: {e}")
                 return
             yield event.plain_result(text + "\n" + self._permission_text(event))
@@ -434,7 +434,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内自检：{why}")
+                logger.info(f"[proactive_social] 忽略群内自检：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -474,7 +474,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内手动触发：{why}")
+                logger.info(f"[proactive_social] 忽略群内手动触发：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -489,7 +489,7 @@ class AutonomousSocial(Star):
             # @全体成员也算命中：它本来就该叫醒群里所有 bot。
             if not targets or not ("all" in targets or str(bid) in {str(t) for t in targets}):
                 logger.info(
-                    f"[autonomous_social] 忽略群内手动触发（bid={bid}）："
+                    f"[proactive_social] 忽略群内手动触发（bid={bid}）："
                     f"消息 @ 的是 {targets or '没有人'}，不是本台（可在配置里关掉「群内触发须@本bot」）"
                 )
                 return
@@ -500,7 +500,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 result = await self._engine.trigger_once(bid)
         except Exception as e:
-            logger.error(f"[autonomous_social] 手动触发失败: {e}")
+            logger.error(f"[proactive_social] 手动触发失败: {e}")
             yield event.plain_result(f"触发失败: {e}")
             return
         yield event.plain_result(result)
@@ -518,7 +518,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内主动消息预览：{why}")
+                logger.info(f"[proactive_social] 忽略群内主动消息预览：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -537,7 +537,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 result = await self._engine.preview_once(bid, uid_filter)
         except Exception as e:
-            logger.error(f"[autonomous_social] 主动消息预览失败: {e}")
+            logger.error(f"[proactive_social] 主动消息预览失败: {e}")
             yield event.plain_result(f"预览失败: {e}")
             return
         yield event.plain_result(result)
@@ -554,7 +554,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内查看主动消息记录：{why}")
+                logger.info(f"[proactive_social] 忽略群内查看主动消息记录：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -575,7 +575,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 text = self._engine.proactive_log_text(uid_filter, bid=bid, platform=platform)
         except Exception as e:
-            logger.error(f"[autonomous_social] 获取主动消息记录失败: {e}")
+            logger.error(f"[proactive_social] 获取主动消息记录失败: {e}")
             yield event.plain_result(f"获取失败: {e}")
             return
         yield event.plain_result("最近 7 天主动消息记录（按用户隔离）：\n" + text)
@@ -589,14 +589,14 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内查看群社交状态：{why}")
+                logger.info(f"[proactive_social] 忽略群内查看群社交状态：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
         try:
             text = self._engine.group_status_text()
         except Exception as e:
-            logger.error(f"[autonomous_social] 获取群社交状态失败: {e}")
+            logger.error(f"[proactive_social] 获取群社交状态失败: {e}")
             yield event.plain_result(f"获取失败: {e}")
             return
         yield event.plain_result(text)
@@ -620,7 +620,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内手动触发群发言：{why}")
+                logger.info(f"[proactive_social] 忽略群内手动触发群发言：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -660,7 +660,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 result = await self._engine.trigger_group_once(bid, gid, mode=mode)
         except Exception as e:
-            logger.error(f"[autonomous_social] 手动触发群发言失败: {e}")
+            logger.error(f"[proactive_social] 手动触发群发言失败: {e}")
             yield event.plain_result(f"触发失败: {e}")
             return
         yield event.plain_result(result)
@@ -678,7 +678,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内群闸自检：{why}")
+                logger.info(f"[proactive_social] 忽略群内群闸自检：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -703,7 +703,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 text = await self._engine.group_gate_selfcheck(bid, gid)
         except Exception as e:
-            logger.error(f"[autonomous_social] 群闸自检失败: {e}")
+            logger.error(f"[proactive_social] 群闸自检失败: {e}")
             yield event.plain_result(f"自检失败: {e}")
             return
         yield event.plain_result(text)
@@ -721,7 +721,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内记忆联动自检：{why}")
+                logger.info(f"[proactive_social] 忽略群内记忆联动自检：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -740,7 +740,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 text = self._engine.memory_selfcheck(bid, target)
         except Exception as e:
-            logger.error(f"[autonomous_social] 记忆联动自检失败: {e}")
+            logger.error(f"[proactive_social] 记忆联动自检失败: {e}")
             yield event.plain_result(f"自检失败: {e}")
             return
         yield event.plain_result(text)
@@ -757,7 +757,7 @@ class AutonomousSocial(Star):
         allowed, why = self._check_owner(event)
         if not allowed:
             if self._is_group(event):
-                logger.info(f"[autonomous_social] 忽略群内配置自检：{why}")
+                logger.info(f"[proactive_social] 忽略群内配置自检：{why}")
                 return
             yield event.plain_result("这个指令只有机器人的主人能用。")
             return
@@ -769,7 +769,7 @@ class AutonomousSocial(Star):
             with self._engine.command_scope(event, bid):
                 text = self._engine.config_selfcheck(bid)
         except Exception as e:
-            logger.error(f"[autonomous_social] 配置自检失败: {e}")
+            logger.error(f"[proactive_social] 配置自检失败: {e}")
             yield event.plain_result(f"自检失败: {e}")
             return
         yield event.plain_result(text)
@@ -916,7 +916,7 @@ class AutonomousSocial(Star):
             try:
                 await self._engine.stop()
             except Exception as e:
-                logger.error(f"[autonomous_social] 引擎停止出错: {e}")
+                logger.error(f"[proactive_social] 引擎停止出错: {e}")
 
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -925,9 +925,9 @@ class AutonomousSocial(Star):
             except asyncio.CancelledError:
                 pass
             except asyncio.TimeoutError:
-                logger.warning("[autonomous_social] 后台任务取消超时，强制终止")
+                logger.warning("[proactive_social] 后台任务取消超时，强制终止")
             except Exception as e:
-                logger.error(f"[autonomous_social] 任务清理异常: {e}")
+                logger.error(f"[proactive_social] 任务清理异常: {e}")
             self._task = None
 
-        logger.info("[autonomous_social] 已停止")
+        logger.info("[proactive_social] 已停止")

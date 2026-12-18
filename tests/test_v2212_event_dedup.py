@@ -50,7 +50,7 @@ def _install_stub() -> None:
         return
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
-    api.logger = logging.getLogger("autonomous_social_v2212_test")
+    api.logger = logging.getLogger("proactive_social_v2212_test")
     event = types.ModuleType("astrbot.api.event")
     event.MessageChain = object
     api.event = event

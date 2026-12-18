@@ -39,7 +39,7 @@ def _warn_config_once(key: str, message: str) -> None:
         return
     _CONFIG_WARNED.add(key)
     try:
-        logger.warning(f"[autonomous_social] {message}")
+        logger.warning(f"[proactive_social] {message}")
     except Exception:
         pass
 
