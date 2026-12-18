@@ -76,7 +76,7 @@ def _install_module(name: str, factory) -> types.ModuleType:
     return mod
 
 
-def _meta(module_name: str, *, name="astrbot_plugin_humanoid_core", activated=True):
+def _meta(module_name: str, *, name="astrbot_plugin_humanoid_life", activated=True):
     star_cls = type("FakeStar", (), {})
     star_cls.__module__ = module_name
     return types.SimpleNamespace(name=name, activated=activated, star_cls=star_cls)

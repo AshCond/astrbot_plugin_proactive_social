@@ -1,4 +1,4 @@
-"""ASC 兼容 Humanoid Core Pro（astrbot_plugin_humanoid_pro）。
+"""ASC 兼容 Humanoid Core Pro（astrbot_plugin_humanoid_life_pro）。
 
 市场版与 Pro 版是同一份源码的两半：插件 ID 与数据目录都不同。ASC 必须两版都认——
 门面发现认 ID / 显示名，文件兼容读认两个 plugin_data 目录。漏一个就会把 Pro 用户
@@ -59,7 +59,7 @@ class _ProCtx:
         self.meta = meta
 
     def get_registered_star(self, pid):
-        return self.meta if pid == "astrbot_plugin_humanoid_pro" else None
+        return self.meta if pid == "astrbot_plugin_humanoid_life_pro" else None
 
     def get_all_stars(self):
         return [self.meta]
@@ -74,7 +74,7 @@ class ProDetectionTest(unittest.TestCase):
         cls = type("FakeProStar", (), {})
         cls.__module__ = "fake_pro_core"
         self.meta = types.SimpleNamespace(
-            name="astrbot_plugin_humanoid_pro", activated=True, star_cls=cls
+            name="astrbot_plugin_humanoid_life_pro", activated=True, star_cls=cls
         )
 
     def tearDown(self):
@@ -82,8 +82,8 @@ class ProDetectionTest(unittest.TestCase):
         sys.modules.pop("fake_pro_core", None)
 
     def test_pro_id_is_known(self):
-        self.assertIn("astrbot_plugin_humanoid_pro", core_facade.CORE_PLUGIN_NAMES)
-        self.assertIn("humanoid_pro", core_facade.CORE_PLUGIN_NAMES)
+        self.assertIn("astrbot_plugin_humanoid_life_pro", core_facade.CORE_PLUGIN_NAMES)
+        self.assertIn("humanoid_life_pro", core_facade.CORE_PLUGIN_NAMES)
 
     def test_pro_is_found_through_registered_pid(self):
         facade = core_facade.find_core_facade(_ProCtx(self.meta), force=True)
