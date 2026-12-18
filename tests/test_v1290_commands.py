@@ -87,6 +87,8 @@ COMMANDS = (
     # v3.0.5：记忆链路 / 配置的两条只读自检（不发消息、不写记忆）。
     ("记忆联动自检", "memory_selfcheck_cmd"),
     ("配置自检", "config_selfcheck_cmd"),
+    # v5.1.0：临时免打扰（暂停自动主动）。
+    ("暂停主动", "snooze_social"),
 )
 
 _PKG = "social_audit_pkg"
@@ -308,7 +310,7 @@ class CommandRegistrationTest(unittest.TestCase):
         )
 
     def test_no_extra_or_missing_command(self):
-        self.assertEqual(len(_REGISTERED), 12, f"指令数量不对：{_REGISTERED}")
+        self.assertEqual(len(_REGISTERED), 13, f"指令数量不对：{_REGISTERED}")
 
     def test_handlers_exist_and_are_async_generators(self):
         """每条都是 async generator（框架靠 async for 取回执），不能是普通函数。"""

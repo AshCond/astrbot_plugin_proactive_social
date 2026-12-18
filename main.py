@@ -119,7 +119,7 @@ except ImportError:
 from .social import __version__
 from .social import intent_record
 from .social.config import migrate_legacy_defaults
-from .social.engine import SocialEngine, _ago_text, _event_umo, _num
+from .social.engine import SocialEngine, _ago_text, _event_umo, _num, parse_snooze_duration
 from .social.history_ingest import umo_kind
 from .social.identity import session_instance, usable_account
 
@@ -155,6 +155,8 @@ class AutonomousSocial(Star):
         super().__init__(context)
         self._engine: Optional[SocialEngine] = None
         self._task: Optional[asyncio.Task] = None
+        self._raw_config = config
+        self._panel_api = None
 
         # 解析数据目录
         data_dir = self._resolve_data_dir()
@@ -227,6 +229,31 @@ class AutonomousSocial(Star):
         任何调用点（审核 P3-01）——已删除，避免维护者误以为有两条生命周期路径。
         """
         await self._start_engine()
+        self._register_panel_api()
+
+    def _register_panel_api(self):
+        """注册主动社交面板的后端接口（宿主 4.30 的 register_web_api）。"""
+        if self._panel_api is not None:
+            return
+        if not callable(getattr(self.context, "register_web_api", None)):
+            logger.info("[proactive_social] 宿主不支持 register_web_api，网页面板只显示静态页")
+            return
+        try:
+            from .social.panel_api import PanelApi
+            api = PanelApi(self)
+            api.register()
+            self._panel_api = api
+        except Exception as exc:
+            logger.warning(f"[proactive_social] 面板接口注册失败: {exc}")
+
+    def _unregister_panel_api(self):
+        if self._panel_api is None:
+            return
+        try:
+            self._panel_api.unregister()
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 面板接口注销失败: {exc}")
+        self._panel_api = None
 
 
     async def _start_engine(self):
@@ -774,6 +801,46 @@ class AutonomousSocial(Star):
             return
         yield event.plain_result(text)
 
+    @command("暂停主动")
+    async def snooze_social(self, event: AstrMessageEvent):
+        """临时暂停自动主动消息；手动触发与预览不受影响。用法：/暂停主动 2小时 或 /暂停主动 off。"""
+        if self._engine is None:
+            yield event.plain_result("自主社交插件未正常初始化。")
+            return
+        allowed, why = self._check_owner(event)
+        if not allowed:
+            if self._is_group(event):
+                logger.info(f"[proactive_social] 忽略群内暂停主动：{why}")
+                return
+            yield event.plain_result("这个指令只有机器人的主人能用。")
+            return
+        raw = str(getattr(event, "message_str", "") or "").strip()
+        parts = raw.split(None, 1)
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if not arg:
+            current = self._engine.snooze_text()
+            yield event.plain_result(
+                (current + "\n" if current else "当前没有临时免打扰。\n")
+                + "用法：/暂停主动 <时长>（如 30分钟、2小时、1天、90m、2h），或 /暂停主动 off 取消。\n"
+                + "只暂停自动主动（心跳私聊、群破冰/起话头、群读空气）；"
+                + "/触发社交、/主动消息预览与普通回复不受影响。"
+            )
+            return
+        if arg.strip().lower() in {"off", "取消", "恢复", "关闭", "关"}:
+            self._engine.clear_snooze()
+            yield event.plain_result("已取消临时免打扰，主动消息恢复按原节奏判断。")
+            return
+        seconds = parse_snooze_duration(arg)
+        if seconds <= 0:
+            yield event.plain_result("看不懂这个时长。用法：/暂停主动 30分钟、2小时、1天，或 /暂停主动 off 取消。")
+            return
+        seconds = min(seconds, 30 * 86400.0)
+        self._engine.set_snooze(seconds, reason="command")
+        yield event.plain_result(
+            f"已开启临时免打扰：{self._engine.snooze_text()}\n"
+            "期间不会自动主动；手动触发与预览不受影响。用 /暂停主动 off 可提前恢复。"
+        )
+
     @staticmethod
     def _norm_id(x: object) -> str:
         """归一化 ID：去空白、去前缀、大小写不敏感，避免面板里多个空格就匹配不上。"""
@@ -908,6 +975,7 @@ class AutonomousSocial(Star):
 
     async def terminate(self):
         """插件停止：停掉引擎并清理后台任务（框架唯一的停止入口）。"""
+        self._unregister_panel_api()
         await self._stop_engine()
 
     async def _stop_engine(self):

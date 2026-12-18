@@ -19,6 +19,7 @@ from .engine import (
     _num,
     _person_flow_state,
     _platform_skipped,
+    _snooze_left_seconds,
     SocialEngine,
 )
 from .sanitize import sanitize_incoming
@@ -106,6 +107,9 @@ async def _observe_group(self, event: Any, msg: str) -> None:
     # 这里只记录消息与参考库，接不接由 main 的群读空气处理器判定，接就交给
     # AstrBot 正常回复链路生成，不再由插件写台词发送）。
     if getattr(self.cfg, "group_air_enabled", True):
+        return
+    # 临时免打扰期间不派旧版心流接话（消息照常记录，恢复后不受影响）。
+    if _snooze_left_seconds(self, now) > 0:
         return
     # 心流：窗口开着、不是 bot（自己和兄弟都算）发的、**没有任何 @**、预筛过了，
     # 才去试着接一句。
@@ -240,6 +244,9 @@ async def _observe_group(self, event: Any, msg: str) -> None:
 async def group_air_turn(self, event: Any) -> bool:
     """v4.4.0：群聊读空气 + 插话。由 main 的群消息处理器调用。"""
     if not getattr(self.cfg, "group_air_enabled", True):
+        return False
+    # 临时免打扰期间不自动接话（普通回复仍由框架主链路处理）。
+    if _snooze_left_seconds(self) > 0:
         return False
     try:
         return await group_air.maybe_interject(self, event)

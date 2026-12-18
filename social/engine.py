@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import dataclasses
 import hashlib
 import importlib
 import inspect
@@ -705,6 +706,30 @@ def _num(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return out if math.isfinite(out) else default
+
+
+def parse_snooze_duration(text: Any) -> float:
+    """解析「30分钟 / 2小时 / 1天 / 90m / 2h / 30」这类时长，返回秒数；解析不了返回 0。"""
+    raw = str(text or "").strip().lower().replace(" ", "")
+    if not raw:
+        return 0.0
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(s|秒|m|min|分钟|分|h|小时|时|d|天|日)?", raw)
+    if not m:
+        return 0.0
+    try:
+        value = float(m.group(1))
+    except (TypeError, ValueError):
+        return 0.0
+    unit = m.group(2) or "分钟"
+    if unit in ("s", "秒"):
+        factor = 1.0
+    elif unit in ("m", "min", "分钟", "分"):
+        factor = 60.0
+    elif unit in ("h", "小时", "时"):
+        factor = 3600.0
+    else:
+        factor = 86400.0
+    return max(0.0, value * factor)
 
 
 def _brief_text(value: Any) -> str:
@@ -1547,6 +1572,17 @@ def _private_gate(engine: Any) -> bool:
         return True
 
 
+def _snooze_left_seconds(engine: Any, now: Optional[float] = None) -> float:
+    """读引擎的临时免打扰剩余秒数；最小替身/测试桩没有这个方法时当作没开。"""
+    fn = getattr(engine, "snooze_remaining", None)
+    if not callable(fn):
+        return 0.0
+    try:
+        return float(fn(now) if now is not None else fn())
+    except Exception:
+        return 0.0
+
+
 def _group_gate(engine: Any) -> bool:
     """群聊总开关（v2.2.10）：`allow_group_chat`。语义同 `_private_gate`。"""
     fn = getattr(engine, "_group_allowed", None)
@@ -1858,6 +1894,7 @@ class SocialEngine:
         memory_producer: Any = None,
     ):
         self.context = context
+        self.raw_config = config
         self.cfg = SocialConfig.from_astrbot(config)
         # 引擎与状态层共用同一个时间源：判断「刚聊过」「超时没回」时两边取到不同的
         # 时钟会让结论互相矛盾
@@ -2072,6 +2109,92 @@ class SocialEngine:
         # 上一次手动触发（`/主动 触发`）的时刻；None = 本次进程还没触发过。
         # 不持久化：重启之后允许立刻再触发一次是合理的。
         self._last_trigger_at: Optional[float] = None
+
+    # ─── 临时免打扰与热配置 ─────────────────────────────
+
+    def snooze_until(self) -> float:
+        """临时免打扰的截止时间戳；0 表示没开。"""
+        try:
+            return float(self.state.data.get("snooze_until", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def snooze_remaining(self, now: Optional[float] = None) -> float:
+        """临时免打扰还剩多少秒；0 表示没在免打扰。"""
+        try:
+            ts = self._time() if now is None else float(now)
+        except (TypeError, ValueError):
+            ts = time.time()
+        return max(0.0, self.snooze_until() - ts)
+
+    def set_snooze(self, seconds: float, reason: str = "") -> float:
+        """开启临时免打扰，返回截止时间戳。只拦自动主动，手动触发与预览照旧。"""
+        now = self._time()
+        try:
+            secs = max(0.0, float(seconds))
+        except (TypeError, ValueError):
+            secs = 0.0
+        until = now + secs
+        self.state.data["snooze_until"] = until
+        self.state.data["snooze_set_at"] = now
+        self.state.data["snooze_reason"] = str(reason or "")[:120]
+        self.state.mark_dirty()
+        try:
+            self.state.flush()
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 免打扰状态落盘失败: {exc}")
+        return until
+
+    def clear_snooze(self) -> None:
+        """取消临时免打扰。"""
+        self.state.data["snooze_until"] = 0.0
+        self.state.data["snooze_set_at"] = 0.0
+        self.state.data["snooze_reason"] = ""
+        self.state.mark_dirty()
+        try:
+            self.state.flush()
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 免打扰状态落盘失败: {exc}")
+
+    def snooze_text(self, now: Optional[float] = None) -> str:
+        """给状态页与面板看的一句免打扰说明；没开返回空串。"""
+        left = self.snooze_remaining(now)
+        if left <= 0:
+            return ""
+        mins = int(left // 60)
+        if mins >= 60:
+            span = f"{mins // 60} 小时 {mins % 60} 分钟"
+        elif mins >= 1:
+            span = f"{mins} 分钟"
+        else:
+            span = f"{max(1, int(left))} 秒"
+        return f"临时免打扰中（还剩 {span}）；手动触发与预览不受影响"
+
+    def apply_config(self, raw_config: Any) -> None:
+        """把新配置原地解析进现有 cfg，让面板改完立即生效。
+
+        引擎、生成器、输入状态通知器都持有同一个 cfg 对象引用；这里只替换字段值，
+        不换对象，避免出现「改了配置但某个组件还拿着旧值」的分裂状态。
+        """
+        new_cfg = SocialConfig.from_astrbot(raw_config)
+        old_mode = str(getattr(self.cfg, "mode", "") or "")
+        for field in dataclasses.fields(SocialConfig):
+            try:
+                setattr(self.cfg, field.name, getattr(new_cfg, field.name))
+            except Exception:
+                pass
+        try:
+            self.input_state.configure(
+                self.cfg.input_state_interval_seconds,
+                self.cfg.input_state_timeout_seconds,
+            )
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 热更新输入状态配置失败: {exc}")
+        if str(getattr(self.cfg, "mode", "") or "") != old_mode:
+            try:
+                self.core = CoreBridge(self.cfg.mode, data_dir=self._data_dir)
+            except Exception as exc:
+                logger.warning(f"[proactive_social] 热更新运行模式失败: {exc}")
 
     # ─── 生命周期 ───────────────────────────────────────
 
@@ -3641,6 +3764,8 @@ class SocialEngine:
         """包一层 in-flight 释放：无论生成/发送成不成功、中途抛不抛，都把
         该群的在途标记拿掉，让后续消息能重新触发（此时计数/min_gap 已落账）。"""
         if not _group_gate(self):
+            return
+        if _snooze_left_seconds(self) > 0:
             return
         try:
             await self._flow_reply_inner(bid, gid, trigger_ts)
@@ -9548,6 +9673,13 @@ class SocialEngine:
         self._directed_notes = {}
         if not self.cfg.enabled:
             return
+        # 临时免打扰：只拦自动心跳（私聊与群聊破冰/起话头都在这里），手动触发与预览照旧。
+        _snooze_left = _snooze_left_seconds(self, now)
+        if _snooze_left > 0:
+            self._m["last_failure"] = f"临时免打扰中（{self.snooze_text(now)}），本轮未尝试"
+            self._m["snooze_remaining"] = int(_snooze_left)
+            self._persist_metrics()
+            return
 
         # 周期性刷盘
         if now - self._last_flush > FLUSH_INTERVAL_SECONDS:
@@ -15418,6 +15550,7 @@ class SocialEngine:
             f"算"
             + (f"\n- 本次运行：{boot_line}" if boot_line else "")
             + (f"\n- ⚠️ 时区：{self._tz_mismatch_note()}" if self._tz_mismatch_note() else "")
+            + (f"\n- ⏸ {self.snooze_text()}" if self.snooze_text() else "")
         )
         sections.append(
             "【人格】按会话解析，各角色互不影响\n" + persona_text
