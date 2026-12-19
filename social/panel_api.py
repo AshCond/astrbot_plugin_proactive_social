@@ -116,6 +116,33 @@ def _fmt_ago(seconds: float) -> str:
     return f"{int(s // 86400)} 天前"
 
 
+def _matches_q(q: str, *values: Any) -> bool:
+    if not q:
+        return True
+    for value in values:
+        if isinstance(value, (dict, list, tuple)):
+            try:
+                text = json.dumps(value, ensure_ascii=False, default=str)
+            except Exception:
+                text = str(value)
+        else:
+            text = str(value or "")
+        if q in text.lower():
+            return True
+    return False
+
+
+def _status_level(text: str) -> str:
+    s = str(text or "").strip()
+    if s.startswith("✅"):
+        return "ok"
+    if s.startswith("❌"):
+        return "bad"
+    if s.startswith("⚠"):
+        return "warn"
+    return "info"
+
+
 class PanelApi:
     """插件面板接口。每个插件实例一个。"""
 
@@ -298,6 +325,7 @@ class PanelApi:
             ("h_memory_check", "memory_check", ["GET"]),
             ("h_group_check", "group_check", ["GET"]),
             ("h_status", "status", ["GET"]),
+            ("h_integrations", "integrations", ["GET"]),
             ("h_settings", "settings", ["GET"]),
             ("h_settings_set", "settings/set", ["POST"]),
             ("h_snooze_get", "snooze", ["GET"]),
@@ -524,6 +552,7 @@ class PanelApi:
             action = self._q("action")
             uid_f = self._q("uid")
             bid_f = self._q("bid")
+            q = self._q("q").strip().lower()
             rows = eng.state.data.get("intent_records") if isinstance(eng.state.data, dict) else []
             rows = rows if isinstance(rows, list) else []
             try:
@@ -531,6 +560,7 @@ class PanelApi:
             except Exception:
                 ACTION_LABELS = {}
             out: List[Dict[str, Any]] = []
+            total = 0
             for row in reversed(rows):
                 if not isinstance(row, dict):
                     continue
@@ -543,10 +573,21 @@ class PanelApi:
                 item = dict(row)
                 item["action_label"] = ACTION_LABELS.get(str(row.get("action") or ""), str(row.get("action") or ""))
                 item["name"] = self._user_name(eng, str(row.get("bid") or ""), str(row.get("uid") or ""))
-                out.append(item)
-                if len(out) >= limit:
-                    break
-            return self._ok({"records": _json_safe(out), "actions": _json_safe(ACTION_LABELS)})
+                if q and not _matches_q(
+                    q,
+                    row.get("uid"), row.get("bid"), row.get("intent"), row.get("detail"),
+                    row.get("text"), row.get("code"), row.get("action"),
+                    row.get("why"), item["action_label"], item["name"],
+                ):
+                    continue
+                total += 1
+                if len(out) < limit:
+                    out.append(item)
+            return self._ok({
+                "records": _json_safe(out),
+                "actions": _json_safe(ACTION_LABELS),
+                "total": total,
+            })
         except Exception as exc:
             self._log.exception("[proactive_social] 面板 why 失败")
             return self._fail(str(exc))
@@ -560,6 +601,7 @@ class PanelApi:
             limit = self._q_int("limit", 80, 1, MAX_LIST)
             uid_f = self._q("uid").strip()
             bid_f = self._q("bid").strip()
+            q = self._q("q").strip().lower()
             rows: List[Dict[str, Any]] = []
             try:
                 scopes = list(eng._account_scopes())
@@ -598,6 +640,14 @@ class PanelApi:
                 except Exception as exc:
                     self._log.debug(f"[proactive_social] 面板读取记录失败 {row_bid}: {exc}")
             rows.sort(key=lambda r: -float(r.get("ts") or 0))
+            if q:
+                rows = [
+                    r for r in rows
+                    if _matches_q(
+                        q, r.get("uid"), r.get("name"), r.get("text"),
+                        r.get("why"), r.get("thought"),
+                    )
+                ]
             return self._ok({"records": rows[:limit], "total": len(rows)})
         except Exception as exc:
             self._log.exception("[proactive_social] 面板 log 失败")
@@ -665,6 +715,67 @@ class PanelApi:
             return self._ok({"text": text, "bid": bid, "platform": platform})
         except Exception as exc:
             self._log.exception("[proactive_social] 面板 status 失败")
+            return self._fail(str(exc))
+
+    async def h_integrations(self, **_kw: Any) -> Any:
+        try:
+            eng = self._engine()
+            if eng is None:
+                return self._fail("引擎未初始化")
+            bid, platform = self._resolve_account(self._q("bid"), self._q("platform"))
+            # 刷新存活探测，面板显示的是这次探测后的状态，不是缓存里的旧结论。
+            facade_fn = getattr(eng, "_facade_status_text", None)
+            if callable(facade_fn):
+                try:
+                    facade_fn()
+                except Exception as exc:
+                    self._log.debug(f"[proactive_social] 面板刷新门面状态失败: {exc}")
+            specs = (
+                ("core", "Core 状态", "_core_status_text"),
+                ("facade", "门面", "_facade_status_text"),
+                ("signals", "信号写回", "_signals_status_text"),
+                ("memory", "记忆联动", "_memory_status_text"),
+                ("llm", "LLM", "_llm_status_text"),
+                ("provider", "模型", "_provider_status_text"),
+                ("send", "发送通道", "_send_status_text"),
+            )
+            items: List[Dict[str, Any]] = []
+            for key, label, attr in specs:
+                fn = getattr(eng, attr, None)
+                if callable(fn):
+                    try:
+                        text = str(fn() or "")
+                    except Exception as exc:
+                        text = f"读取失败：{exc}"
+                        self._log.debug(f"[proactive_social] 面板联动读取 {attr} 失败: {exc}")
+                else:
+                    text = "当前版本没有提供这项诊断"
+                items.append({
+                    "key": key,
+                    "label": label,
+                    "text": text,
+                    "level": _status_level(text),
+                })
+            facade: Dict[str, Any] = {}
+            try:
+                from . import core_facade
+                facade = core_facade.status()
+            except Exception as exc:
+                facade = {"connected": False, "reason": f"读取门面状态失败：{exc}"}
+            from . import __version__
+            cfg = eng.cfg
+            return self._ok({
+                "version": __version__,
+                "mode": str(getattr(cfg, "mode", "") or ""),
+                "use_core_facade": str(getattr(cfg, "use_core_facade", "") or ""),
+                "memory_bridge_enabled": bool(getattr(cfg, "memory_bridge_enabled", False)),
+                "bid": bid,
+                "platform": platform,
+                "items": items,
+                "facade": _json_safe(facade),
+            })
+        except Exception as exc:
+            self._log.exception("[proactive_social] 面板 integrations 失败")
             return self._fail(str(exc))
 
     # ─── 操作接口 ───────────────────────────────────────

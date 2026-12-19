@@ -239,6 +239,21 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
 .toast div.ok{border-color:color-mix(in srgb, var(--ok) 55%, transparent); color:var(--ok)}
 @keyframes toastIn{from{opacity:0; transform:translateY(8px)}to{opacity:1; transform:none}}
 
+/* 联动与设置工具 */
+.link-grid{grid-template-columns:repeat(auto-fit, minmax(340px, 1fr))}
+.link-card{padding:14px 16px}
+.link-card .lh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px;font-size:13px;font-weight:600}
+.link-card .lk{font-size:11px;color:var(--ink-soft);font-family:ui-monospace,Consolas,monospace;margin-left:auto}
+.link-card .lt{font-size:12.5px;line-height:1.65;color:var(--ink-dim);white-space:pre-wrap;word-break:break-word}
+.settings-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;border-radius:var(--rad-sm);
+  background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.settings-tools .search{flex:1;min-width:200px;width:auto;margin:0;padding:8px 12px}
+.toggle-line{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-dim);white-space:nowrap;cursor:pointer}
+.toggle-line input{width:15px;height:15px;accent-color:var(--accent)}
+.badge.mod{color:var(--warn);border-color:color-mix(in srgb, var(--warn) 42%, transparent);background:color-mix(in srgb, var(--warn) 12%, transparent)}
+.field.hide,.field-wrap.hide{display:none}
+button.btn[disabled]{opacity:.45;cursor:wait;pointer-events:none}
+
 @media (max-width: 900px){
   .shell{grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:10px; padding:10px}
   .rail{flex-direction:row; align-items:center; padding:8px 10px; overflow-x:auto}
@@ -261,6 +276,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     </div>
     <nav class="nav" id="tabs">
       <button data-tab="overview" class="on"><i class="ico">◈</i>概览</button>
+      <button data-tab="link"><i class="ico">⇄</i>联动</button>
       <button data-tab="why"><i class="ico">◉</i>裁决</button>
       <button data-tab="log"><i class="ico">✉</i>记录</button>
       <button data-tab="groups"><i class="ico">⌘</i>群聊</button>
@@ -311,6 +327,18 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
         </details>
       </section>
 
+      <section class="tab" id="tab-link">
+        <div class="toolbar">
+          <button class="btn primary" id="linkRefresh">重新探测</button>
+          <button class="btn ghost" id="linkCopy">复制联动状态</button>
+          <span class="grow"></span>
+          <span class="muted">Core、门面、信号写回、记忆、LLM、模型与发送通道；与 /自主社交状态 的【联动】段同源</span>
+        </div>
+        <div class="grid link-grid" id="linkCards"></div>
+        <div class="section-head">门面细节 <span class="hint">读取前会重新做存活探测，不是缓存里的旧结论</span></div>
+        <pre id="linkFacade">加载中…</pre>
+      </section>
+
       <section class="tab" id="tab-why">
         <div class="toolbar">
           <label>动作 <select id="whyAction">
@@ -323,9 +351,10 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
             <option value="impulse">任性开口</option>
           </select></label>
           <label>用户 <input id="whyUid" type="text" placeholder="可选，用户ID" style="width:150px" /></label>
+          <label>关键词 <input id="whyQ" type="search" placeholder="由头 / 说明 / 正文 / 用户" style="width:190px" /></label>
           <button class="btn ghost" id="whyRefresh">刷新</button>
           <span class="grow"></span>
-          <span class="muted">最近裁决（最多 200 条，最新在上）</span>
+          <span class="muted" id="whyCount">最近裁决（最多 200 条，最新在上）</span>
         </div>
         <div class="list" id="whyList"></div>
       </section>
@@ -333,9 +362,10 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
       <section class="tab" id="tab-log">
         <div class="toolbar">
           <label>用户 <input id="logUid" type="text" placeholder="可选，用户ID" style="width:150px" /></label>
+          <label>关键词 <input id="logQ" type="search" placeholder="正文 / 原因 / 用户" style="width:180px" /></label>
           <button class="btn ghost" id="logRefresh">刷新</button>
           <span class="grow"></span>
-          <span class="muted">最近 7 天主动消息记录</span>
+          <span class="muted" id="logCount">最近 7 天主动消息记录</span>
         </div>
         <div class="list" id="logList"></div>
       </section>
@@ -362,6 +392,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
           <div class="arow">
             <span class="lbl">只读检查</span>
             <button class="btn primary" id="actSelfcheck">立即自检</button>
+            <button class="btn" id="actAllCheck">全部检查</button>
             <button class="btn" id="actConfigCheck">配置自检</button>
             <button class="btn" id="actMemoryCheck">记忆联动自检</button>
             <span class="muted">自检不发送、不调模型</span>
@@ -371,6 +402,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
             <label>用户ID <input id="actUid" type="text" placeholder="可选，只针对某人" style="width:150px" /></label>
             <button class="btn" id="actPreview">主动消息预览</button>
             <button class="btn" id="actTrigger">手动触发私聊</button>
+            <span class="muted">手动触发会真实发送，先确认</span>
           </div>
           <div class="arow">
             <span class="lbl">群聊</span>
@@ -380,13 +412,18 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
           </div>
         </div>
         <div class="terminal">
-          <div class="bar"><i></i><i></i><i></i><span>执行结果</span></div>
+          <div class="bar"><i></i><i></i><i></i><span>执行结果</span><button class="btn ghost" id="copyResult" style="margin-left:auto;padding:3px 9px;font-size:11px">复制结果</button></div>
           <div class="out" id="result">点上面的按钮执行操作，结果会显示在这里。</div>
         </div>
       </section>
 
       <section class="tab" id="tab-settings">
-        <input class="search glass" id="settingsSearch" type="search" placeholder="搜索全部配置项（描述 / 键名）" />
+        <div class="settings-tools">
+          <input class="search glass" id="settingsSearch" type="search" placeholder="搜索全部配置项（描述 / 键名 / 说明）" />
+          <label class="toggle-line"><input id="settingsOnlyChanged" type="checkbox" /> 只看改过的</label>
+          <span class="muted" id="settingsCount"></span>
+          <button class="btn ghost" id="settingsResetAll">恢复全部改动</button>
+        </div>
         <div class="settings-grid" id="settingsGroups"></div>
         <p class="muted" style="margin-top:12px">修改后立即写入插件配置并热生效；所有值都会按 _conf_schema.json 的类型与范围校验。</p>
       </section>
@@ -401,6 +438,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
   var bridge = window.AstrBotPluginView || window.AstrBotPluginPage || null;
   var TITLES = {
     overview: ["概览", "她现在的状态与今天的主动"],
+    link: ["联动", "Core、门面、信号、记忆与模型链路"],
     why: ["裁决", "每一次为什么发了、为什么没发"],
     log: ["记录", "最近 7 天发出去的主动消息"],
     groups: ["群聊", "在管的群、心流窗口与隔离原因"],
@@ -413,6 +451,9 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     selected: { bid: "", platform: "" },
     settings: null,
     overview: null,
+    integrations: null,
+    byKey: null,
+    busy: false,
     timer: null
   };
   function $(sel) { return document.querySelector(sel); }
@@ -490,6 +531,48 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     var dot = $("#stateDot");
     dot.className = "dot" + (kind ? " " + kind : "");
     $("#stateChip").textContent = text;
+  }
+
+  function debounce(fn, ms) {
+    var timer = null;
+    return function () {
+      var self = this, args = arguments;
+      clearTimeout(timer);
+      timer = setTimeout(function () { fn.apply(self, args); }, ms);
+    };
+  }
+  function normVal(v) {
+    if (Array.isArray(v)) return v.map(normVal);
+    if (isObj(v)) {
+      var out = {};
+      Object.keys(v).sort().forEach(function (k) { out[k] = normVal(v[k]); });
+      return out;
+    }
+    if (v === undefined || v === null) return "";
+    return v;
+  }
+  function sameValue(a, b) {
+    try { return JSON.stringify(normVal(a)) === JSON.stringify(normVal(b)); }
+    catch (e) { return String(a) === String(b); }
+  }
+  async function copyText(text) {
+    text = String(text || "");
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        toast("已复制", "ok");
+        return;
+      }
+    } catch (e) {}
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); toast("已复制", "ok"); }
+    catch (e) { toast("复制失败", "bad"); }
+    if (ta.parentNode) ta.parentNode.removeChild(ta);
   }
 
   /* ── 概览 ── */
@@ -576,16 +659,52 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     } catch (e) { toast("免打扰设置失败：" + e.message, "bad"); }
   }
 
+  /* ── 联动 ── */
+  async function loadLink() {
+    var data = await call("integrations?" + qs(accParams()));
+    state.integrations = data;
+    var items = data.items || [];
+    var labels = { ok: "正常", warn: "注意", bad: "异常", info: "信息" };
+    $("#linkCards").innerHTML = items.map(function (it) {
+      var lv = it.level || "info";
+      var cls = lv === "ok" ? "ok" : (lv === "bad" ? "bad" : (lv === "warn" ? "warn" : ""));
+      return "<div class='link-card glass'><div class='lh'><span>" + esc(it.label || it.key) + "</span><span class='badge " + cls + "'>" + esc(labels[lv] || lv) + "</span><span class='lk'>" + esc(it.key || "") + "</span></div><div class='lt'>" + esc(it.text || "（无内容）") + "</div></div>";
+    }).join("") || "<div class='empty'><b>⇄</b>没有联动数据</div>";
+    var f = data.facade || {};
+    var caps = Array.isArray(f.capabilities) ? f.capabilities.join("、") : "";
+    var lines = [
+      "模式：" + (data.mode || "-") + "　use_core_facade：" + (data.use_core_facade || "-"),
+      "门面 connected：" + (f.connected ? "true" : "false") + "　api_version：" + (f.api_version === null || f.api_version === undefined ? "-" : f.api_version),
+      "alive：" + (f.alive ? "true" : "false") + "　dead_count：" + (f.dead_count || 0),
+      "capabilities：" + (caps || "（无）"),
+      "reason：" + (f.reason || "-"),
+      "route_reason：" + (f.route_reason || "-")
+    ];
+    $("#linkFacade").textContent = lines.join("\n");
+  }
+  async function copyLink() {
+    try {
+      if (!state.integrations) await loadLink();
+      var items = (state.integrations && state.integrations.items) || [];
+      var body = items.map(function (it) { return "【" + (it.label || it.key) + "】\n" + (it.text || ""); }).join("\n\n");
+      await copyText(body + "\n\n【门面细节】\n" + $("#linkFacade").textContent);
+    } catch (e) { toast("读取联动状态失败：" + e.message, "bad"); }
+  }
+
   /* ── 裁决 ── */
   async function loadWhy() {
-    var params = accParams({ limit: 100 });
+    var params = accParams({ limit: 200 });
     var action = $("#whyAction").value;
     if (action) params.action = action;
     var uid = $("#whyUid").value.trim();
     if (uid) params.uid = uid;
+    var q = $("#whyQ").value.trim();
+    if (q) params.q = q;
     var data = await call("why?" + qs(params));
     var rows = data.records || [];
-    if (!rows.length) { $("#whyList").innerHTML = "<div class='empty'><b>◉</b>还没有裁决记录</div>"; return; }
+    var total = data.total === undefined ? rows.length : data.total;
+    $("#whyCount").textContent = "显示 " + rows.length + " / 匹配 " + total + " 条（最多 200 条，最新在上）";
+    if (!rows.length) { $("#whyList").innerHTML = "<div class='empty'><b>◉</b>" + (q ? "没有匹配的裁决记录" : "还没有裁决记录") + "</div>"; return; }
     $("#whyList").innerHTML = rows.map(function (r) {
       var cls = r.action === "sent" || r.action === "impulse" ? "ok" : (r.action === "blocked" || r.action === "vetoed" || r.action === "empty" ? "warn" : "");
       var who = (r.name ? esc(r.name) + "（" + esc(r.uid || "") + "）" : esc(r.uid || "全局"));
@@ -601,12 +720,16 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
 
   /* ── 记录 ── */
   async function loadLog() {
-    var params = accParams({ limit: 80 });
+    var params = accParams({ limit: 200 });
     var uid = $("#logUid").value.trim();
     if (uid) params.uid = uid;
+    var q = $("#logQ").value.trim();
+    if (q) params.q = q;
     var data = await call("log?" + qs(params));
     var rows = data.records || [];
-    if (!rows.length) { $("#logList").innerHTML = "<div class='empty'><b>✉</b>最近 7 天还没有主动消息记录</div>"; return; }
+    var total = data.total === undefined ? rows.length : data.total;
+    $("#logCount").textContent = "显示 " + rows.length + " / 匹配 " + total + " 条（最近 7 天，最新在上）";
+    if (!rows.length) { $("#logList").innerHTML = "<div class='empty'><b>✉</b>" + (q ? "没有匹配的主动消息记录" : "最近 7 天还没有主动消息记录") + "</div>"; return; }
     $("#logList").innerHTML = rows.map(function (r) {
       var thought = r.thought && typeof r.thought === "object" ? r.thought : null;
       var meta = "";
@@ -647,15 +770,35 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
 
   /* ── 操作 ── */
   function showResult(text) { $("#result").textContent = text || "（无返回内容）"; }
+  function setActionBusy(busy) {
+    state.busy = !!busy;
+    document.querySelectorAll("#tab-actions button").forEach(function (b) { b.disabled = !!busy; });
+  }
   async function runAction(label, fn) {
+    if (state.busy) return;
+    setActionBusy(true);
     showResult(label + " 执行中…");
     try {
       var text = await fn();
       showResult(text || "（无返回内容）");
-    } catch (e) { showResult("失败：" + e.message); toast(label + " 失败：" + e.message, "bad"); }
+    } catch (e) {
+      showResult("失败：" + e.message);
+      toast(label + " 失败：" + e.message, "bad");
+    } finally {
+      setActionBusy(false);
+    }
   }
   async function actSelfcheck() {
     await runAction("立即自检", async function () { var d = await call("selfcheck", {}); return d.text; });
+  }
+  async function actAllCheck() {
+    await runAction("全部检查", async function () {
+      var uid = $("#actUid").value.trim();
+      var self = await call("selfcheck", {});
+      var cfg = await call("config_check?" + qs(accParams()));
+      var mem = await call("memory_check?" + qs(accParams({ uid: uid })));
+      return "【自检】\n" + (self.text || "") + "\n\n【配置自检】\n" + (cfg.text || "") + "\n\n【记忆联动自检】\n" + (mem.text || "");
+    });
   }
   async function actConfigCheck() {
     await runAction("配置自检", async function () { var d = await call("config_check?" + qs(accParams())); return d.text; });
@@ -669,21 +812,27 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     await runAction("主动消息预览", async function () { var d = await call("preview", accParams({ uid: uid })); return d.text; });
   }
   async function actTrigger() {
+    if (!window.confirm("手动触发会真的尝试发送一条私聊主动消息，继续吗？")) return;
     await runAction("手动触发私聊", async function () { var d = await call("trigger", accParams({})); return d.text; });
   }
   async function actTriggerGroup() {
     var gid = $("#actGid").value.trim();
     if (!gid) { toast("先填群号", "bad"); return; }
     var mode = $("#actMode").value;
+    if (!window.confirm("手动触发会在群 " + gid + " 真的尝试发送一条群主动消息，继续吗？")) return;
     await runAction("手动触发群发言", async function () { var d = await call("trigger_group", accParams({ gid: gid, mode: mode })); return d.text; });
   }
 
   /* ── 设置 ── */
   function typeBadge(t) { return "<span class='badge'>" + esc(t) + "</span>"; }
+  function entryChanged(entry) { return !!entry && !sameValue(entry.value, entry.default); }
   function renderField(entry) {
     var v = entry.value;
     var ctl = "";
     var key = entry.key;
+    var changed = entryChanged(entry);
+    var modBadge = "<span class='badge mod modBadge'" + (changed ? "" : " style='display:none'") + ">已改</span>";
+    var resetBtn = "<button class='btn ghost resetBtn' data-key='" + esc(key) + "'" + (changed ? "" : " style='display:none'") + ">恢复默认</button>";
     if (entry.type === "bool") {
       ctl = "<button type='button' class='switch' role='switch' aria-checked='" + (v ? "true" : "false") + "' data-key='" + esc(key) + "' data-type='bool'></button>";
     } else if (entry.type === "int" || entry.type === "float") {
@@ -703,34 +852,103 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     } else {
       ctl = "<input type='text' data-key='" + esc(key) + "' data-type='string' value='" + esc(v === null || v === undefined ? "" : v) + "' /><button class='btn ghost saveBtn' data-key='" + esc(key) + "'>保存</button>";
     }
-    return "<div class='field' data-field='" + esc(key) + "'><div class='meta'><div class='name'>" + esc(entry.description || key) + " " + typeBadge(entry.type) + "</div><div class='key'>" + esc(key) + "</div>" + (entry.hint ? "<div class='hint'>" + esc(entry.hint) + "</div>" : "") + "</div><div class='ctl'>" + ctl + "</div></div>";
+    return "<div class='field" + (changed ? " changed" : "") + "' data-field='" + esc(key) + "'><div class='meta'><div class='name'>" + esc(entry.description || key) + " " + typeBadge(entry.type) + " " + modBadge + "</div><div class='key'>" + esc(key) + "</div>" + (entry.hint ? "<div class='hint'>" + esc(entry.hint) + "</div>" : "") + "</div><div class='ctl'>" + ctl + resetBtn + "</div></div>";
   }
   function renderSettings() {
     var data = state.settings;
     if (!data) return;
     var byKey = {};
     (data.entries || []).forEach(function (e) { byKey[e.key] = e; });
-    var q = ($("#settingsSearch").value || "").trim().toLowerCase();
+    state.byKey = byKey;
     var html = "";
     (data.groups || []).forEach(function (g) {
       if (g.id === "all") return;
       var keys = (g.keys || []).filter(function (k) { return byKey[k]; });
       if (!keys.length) return;
       var fields = keys.map(function (k) { return renderField(byKey[k]); }).join("");
-      html += "<fieldset class='card'><legend>" + esc(g.title) + "</legend><div class='fnote'>" + esc(g.note || "") + "</div>" + fields + "</fieldset>";
+      html += "<fieldset class='card' data-group='" + esc(g.id) + "'><legend>" + esc(g.title) + "</legend><div class='fnote'>" + esc(g.note || "") + "</div>" + fields + "</fieldset>";
     });
-    html += "<fieldset class='card'><legend>全部配置</legend><div class='fnote'>按描述或键名搜索全部 " + (data.entries || []).length + " 项。</div><div id='allFields'>" +
+    html += "<fieldset class='card' data-group='all'><legend>全部配置</legend><div class='fnote'>全部 " + (data.entries || []).length + " 项（常用项也会在这里出现）。按描述、键名或说明搜索，改完即时生效。</div><div id='allFields'>" +
       (data.entries || []).map(function (e) {
-        var hay = (e.key + " " + e.description + " " + (e.hint || "")).toLowerCase();
-        var hide = q && hay.indexOf(q) < 0;
-        return "<div class='field-wrap" + (hide ? " hide" : "") + "' data-hay='" + esc(hay) + "'>" + renderField(e) + "</div>";
+        return "<div class='field-wrap' data-key='" + esc(e.key) + "' data-hay='" + esc(entryHay(e)) + "'>" + renderField(e) + "</div>";
       }).join("") + "</div></fieldset>";
     $("#settingsGroups").innerHTML = html;
+    applySettingsFilter();
+  }
+  function entryHay(entry) {
+    return (String(entry.key || "") + " " + String(entry.description || "") + " " + String(entry.hint || "")).toLowerCase();
+  }
+  function applySettingsFilter() {
+    if (!state.settings) return;
+    var q = ($("#settingsSearch").value || "").trim().toLowerCase();
+    var only = !!($("#settingsOnlyChanged") && $("#settingsOnlyChanged").checked);
+    var visible = 0;
+    (state.settings.entries || []).forEach(function (e) {
+      var ok = (!q || entryHay(e).indexOf(q) >= 0) && (!only || entryChanged(e));
+      if (ok) visible++;
+    });
+    document.querySelectorAll("#settingsGroups fieldset[data-group]").forEach(function (fs) {
+      var gid = fs.getAttribute("data-group");
+      if (gid === "all") {
+        fs.querySelectorAll(".field-wrap").forEach(function (w) {
+          var e = state.byKey ? state.byKey[w.getAttribute("data-key")] : null;
+          var ok = !!e && (!q || entryHay(e).indexOf(q) >= 0) && (!only || entryChanged(e));
+          w.classList.toggle("hide", !ok);
+        });
+        return;
+      }
+      var any = false;
+      fs.querySelectorAll(".field").forEach(function (f) {
+        var e = state.byKey ? state.byKey[f.getAttribute("data-field")] : null;
+        var ok = !!e && (!q || entryHay(e).indexOf(q) >= 0) && (!only || entryChanged(e));
+        f.classList.toggle("hide", !ok);
+        if (ok) any = true;
+      });
+      fs.classList.toggle("hide", !any);
+    });
+    $("#settingsCount").textContent = "显示 " + visible + " / 共 " + (state.settings.entries || []).length + " 项";
+    var mods = (state.settings.entries || []).filter(function (e) { return entryChanged(e); });
+    var btn = $("#settingsResetAll");
+    btn.disabled = mods.length === 0;
+    btn.textContent = mods.length ? ("恢复全部改动 (" + mods.length + ")") : "恢复全部改动";
+  }
+  function syncSettingDom(key) {
+    var e = state.byKey ? state.byKey[key] : null;
+    if (!e) return;
+    var changed = entryChanged(e);
+    document.querySelectorAll("#settingsGroups [data-key]").forEach(function (el) {
+      if (el.getAttribute("data-key") !== key) return;
+      if (el.classList && el.classList.contains("switch")) {
+        el.setAttribute("aria-checked", e.value ? "true" : "false");
+        return;
+      }
+      if (el.classList && el.classList.contains("resetBtn")) {
+        el.style.display = changed ? "" : "none";
+        return;
+      }
+      if (el.classList && el.classList.contains("saveBtn")) return;
+      if (el.getAttribute("data-type")) {
+        if (e.type === "list") el.value = Array.isArray(e.value) ? e.value.join("\n") : String(e.value || "");
+        else el.value = e.value === null || e.value === undefined ? "" : e.value;
+      }
+    });
+    document.querySelectorAll("#settingsGroups .field[data-field]").forEach(function (f) {
+      if (f.getAttribute("data-field") !== key) return;
+      f.classList.toggle("changed", changed);
+      var mb = f.querySelector(".modBadge");
+      if (mb) mb.style.display = changed ? "" : "none";
+    });
   }
   function collectValue(el) {
     var type = el.getAttribute("data-type");
     if (type === "bool") return el.getAttribute("aria-checked") === "true";
     return el.value;
+  }
+  function updateEntry(key, eff) {
+    if (!state.settings) return;
+    var entry = state.byKey ? state.byKey[key] : null;
+    if (entry) entry.value = eff;
+    (state.settings.entries || []).forEach(function (e) { if (e.key === key) e.value = eff; });
   }
   async function saveSetting(el) {
     var key = el.getAttribute("data-key");
@@ -738,14 +956,44 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     try {
       var data = await call("settings/set", { key: key, value: value });
       var eff = data.effective ? data.effective[key] : value;
+      updateEntry(key, eff);
       toast("已保存 " + key + " = " + JSON.stringify(eff), "ok");
-      if (state.settings) {
-        (state.settings.entries || []).forEach(function (e) { if (e.key === key) e.value = eff; });
-      }
+      syncSettingDom(key);
+      applySettingsFilter();
     } catch (e) {
       toast("保存失败：" + e.message, "bad");
       if (state.settings) renderSettings();
     }
+  }
+  async function resetSetting(key) {
+    var e = state.byKey ? state.byKey[key] : null;
+    if (!e) return;
+    if (!window.confirm("把「" + (e.description || key) + "」恢复为默认值？")) return;
+    try {
+      var data = await call("settings/set", { key: key, value: e.default });
+      var eff = data.effective ? data.effective[key] : e.default;
+      updateEntry(key, eff);
+      toast("已恢复默认 " + key, "ok");
+      syncSettingDom(key);
+      applySettingsFilter();
+    } catch (err) { toast("恢复失败：" + err.message, "bad"); }
+  }
+  async function resetAllSettings() {
+    var entries = ((state.settings || {}).entries || []).filter(entryChanged);
+    if (!entries.length) { toast("没有改动过的配置项", "bad"); return; }
+    if (!window.confirm("把 " + entries.length + " 项配置恢复为默认值？")) return;
+    var updates = {};
+    entries.forEach(function (e) { updates[e.key] = e.default; });
+    try {
+      var data = await call("settings/set", { updates: updates });
+      var eff = data.effective || {};
+      entries.forEach(function (e) {
+        updateEntry(e.key, Object.prototype.hasOwnProperty.call(eff, e.key) ? eff[e.key] : e.default);
+        syncSettingDom(e.key);
+      });
+      toast("已恢复 " + entries.length + " 项默认值", "ok");
+      applySettingsFilter();
+    } catch (err) { toast("批量恢复失败：" + err.message, "bad"); }
   }
   async function loadSettings() {
     try {
@@ -758,6 +1006,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
   async function refreshCurrent() {
     try {
       if (state.tab === "overview") await loadOverview();
+      else if (state.tab === "link") await loadLink();
       else if (state.tab === "why") await loadWhy();
       else if (state.tab === "log") await loadLog();
       else if (state.tab === "groups") await loadGroups();
@@ -773,7 +1022,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     $("#pageSub").textContent = TITLES[name][1];
     document.title = "主动社交 · " + TITLES[name][0];
     if (location.hash !== "#" + name) { try { history.replaceState(null, "", "#" + name); } catch (e) { location.hash = name; } }
-    if (name === "overview" || name === "why" || name === "log" || name === "groups") refreshCurrent();
+    if (name === "overview" || name === "link" || name === "why" || name === "log" || name === "groups") refreshCurrent();
     if (name === "settings" && !state.settings) loadSettings();
   }
   function bind() {
@@ -790,23 +1039,36 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
       state.selected = i >= 0 ? { bid: v.slice(0, i), platform: v.slice(i + 1) } : { bid: v, platform: "" };
       refreshCurrent();
     });
+    $("#linkRefresh").addEventListener("click", loadLink);
+    $("#linkCopy").addEventListener("click", copyLink);
     $("#whyRefresh").addEventListener("click", loadWhy);
     $("#whyAction").addEventListener("change", loadWhy);
+    $("#whyQ").addEventListener("input", debounce(loadWhy, 250));
     $("#logRefresh").addEventListener("click", loadLog);
+    $("#logQ").addEventListener("input", debounce(loadLog, 250));
     $("#groupsRefresh").addEventListener("click", loadGroups);
     $("#gcheckBtn").addEventListener("click", groupCheck);
     $("#actSelfcheck").addEventListener("click", actSelfcheck);
+    $("#actAllCheck").addEventListener("click", actAllCheck);
     $("#actConfigCheck").addEventListener("click", actConfigCheck);
     $("#actMemoryCheck").addEventListener("click", actMemoryCheck);
     $("#actPreview").addEventListener("click", actPreview);
     $("#actTrigger").addEventListener("click", actTrigger);
     $("#actTriggerGroup").addEventListener("click", actTriggerGroup);
-    $("#settingsSearch").addEventListener("input", function () {
-      var q = (this.value || "").trim().toLowerCase();
-      document.querySelectorAll("#allFields .field-wrap").forEach(function (w) {
-        var hay = w.getAttribute("data-hay") || "";
-        w.classList.toggle("hide", !!(q && hay.indexOf(q) < 0));
-      });
+    $("#copyResult").addEventListener("click", function () { copyText($("#result").textContent); });
+    $("#settingsSearch").addEventListener("input", applySettingsFilter);
+    $("#settingsOnlyChanged").addEventListener("change", applySettingsFilter);
+    $("#settingsResetAll").addEventListener("click", resetAllSettings);
+    $("#settingsGroups").addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter") return;
+      var el = ev.target;
+      if (!el || !el.getAttribute || !el.getAttribute("data-key")) return;
+      var type = el.getAttribute("data-type");
+      if (type === "bool" || el.tagName === "SELECT" || (el.classList && el.classList.contains("resetBtn"))) return;
+      ev.preventDefault();
+      var field = el.closest(".field");
+      var save = field ? field.querySelector(".saveBtn") : null;
+      if (save) saveSetting(save);
     });
     $("#settingsGroups").addEventListener("change", function (ev) {
       var el = ev.target;
@@ -822,9 +1084,13 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
         saveSetting(el);
         return;
       }
+      if (el && el.classList && el.classList.contains("resetBtn")) {
+        resetSetting(el.getAttribute("data-key"));
+        return;
+      }
       if (el && el.classList && el.classList.contains("saveBtn")) {
         var field = el.closest(".field");
-        var input = field ? field.querySelector("[data-key]") : null;
+        var input = field ? field.querySelector("[data-key][data-type]") : null;
         if (input) saveSetting(input);
       }
     });
@@ -851,7 +1117,7 @@ fieldset.card .fnote{font-size:11.5px; color:var(--ink-soft); margin:2px 0 6px}
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(function () {
       if (document.hidden) return;
-      if (state.tab === "overview" || state.tab === "why" || state.tab === "log" || state.tab === "groups") refreshCurrent();
+      if (state.tab === "overview" || state.tab === "link" || state.tab === "why" || state.tab === "log" || state.tab === "groups") refreshCurrent();
     }, 20000);
   }
   boot();

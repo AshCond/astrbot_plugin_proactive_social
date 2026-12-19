@@ -139,7 +139,7 @@ class PanelApiTest(unittest.TestCase):
         data = out["data"]
         for key in ("version", "running", "enabled", "accounts", "bots", "counts", "snooze", "status_text"):
             self.assertIn(key, data)
-        self.assertEqual(data["version"], "5.1.2")
+        self.assertEqual(data["version"], "5.2.0")
         self.assertIsInstance(data["bots"], list)
 
     def test_why_and_log(self):
@@ -284,6 +284,97 @@ class PanelApiTest(unittest.TestCase):
         text = page.read_text(encoding="utf-8")
         self.assertIn("bridge-sdk.js", text)
         self.assertIn("panel/", text)
+
+
+class PanelUpgradeTest(unittest.TestCase):
+    """v5.2.0：联动诊断、关键词筛选与面板工具。"""
+
+    def setUp(self):
+        panel_api_mod._json_response = lambda payload, status_code=200: payload
+        self.eng, self.raw, self.plugin, self.api, self.clock = _make()
+
+    def test_version_and_metadata(self):
+        meta = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
+        self.assertIn('version: "5.2.0"', meta)
+        self.assertIn("    version: 2", meta)
+        changelog = (PLUGIN_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, r"(?m)^## v5\.2\.0\b")
+
+    def test_integrations_routes_and_payload(self):
+        subs = [r[1] for r in self.api.routes()]
+        self.assertIn("integrations", subs)
+        _req()
+        out = asyncio.run(self.api.h_integrations())
+        self.assertEqual(out["status"], "ok")
+        data = out["data"]
+        self.assertEqual(data["version"], "5.2.0")
+        self.assertIn("facade", data)
+        self.assertIsInstance(data["facade"], dict)
+        self.assertIn("connected", data["facade"])
+        items = data["items"]
+        self.assertEqual([i["key"] for i in items], ["core", "facade", "signals", "memory", "llm", "provider", "send"])
+        for item in items:
+            self.assertIn(item["level"], ("ok", "warn", "bad", "info"))
+            self.assertTrue(item["label"])
+            self.assertIsInstance(item["text"], str)
+
+    def test_status_level_helpers(self):
+        self.assertEqual(panel_api_mod._status_level("✅ 联动正常"), "ok")
+        self.assertEqual(panel_api_mod._status_level("⚠️ 降级"), "warn")
+        self.assertEqual(panel_api_mod._status_level("❌ 未连接"), "bad")
+        self.assertEqual(panel_api_mod._status_level("独立模式"), "info")
+        self.assertTrue(panel_api_mod._matches_q("猫", "想问问猫"))
+        self.assertFalse(panel_api_mod._matches_q("猫", "早安"))
+
+    def test_why_keyword_search_and_total(self):
+        self.eng.state.data["intent_records"] = [
+            {"at": NOW - 30, "bid": "b1", "uid": "u1", "intent": "想问问猫", "action": "blocked", "detail": "安静时段", "code": "quiet"},
+            {"at": NOW - 20, "bid": "b1", "uid": "u1", "intent": "早安", "action": "sent", "text": "早呀"},
+            {"at": NOW - 10, "bid": "b1", "uid": "u1", "intent": "猫今天怎样", "action": "sent", "text": "猫回来了"},
+            {"at": NOW - 5, "bid": "b1", "uid": "u2", "intent": "天气", "action": "blocked", "detail": "猫毛过敏"},
+        ]
+        _req({"q": "猫", "limit": "10"})
+        out = asyncio.run(self.api.h_why())
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["data"]["total"], 3)
+        self.assertEqual(len(out["data"]["records"]), 3)
+        _req({"q": "猫", "action": "blocked", "limit": "10"})
+        out2 = asyncio.run(self.api.h_why())
+        self.assertEqual(out2["data"]["total"], 2)
+        self.assertTrue(all(r["action"] == "blocked" for r in out2["data"]["records"]))
+        _req({"q": "猫", "limit": "1"})
+        out3 = asyncio.run(self.api.h_why())
+        self.assertEqual(out3["data"]["total"], 3)
+        self.assertEqual(len(out3["data"]["records"]), 1)
+
+    def test_log_keyword_search_and_total(self):
+        user = self.eng.state.user("b1", "u1")
+        user["name"] = "小明"
+        user["proactive_log"] = [
+            {"ts": NOW - 100, "text": "早呀", "why": "早安窗口", "thought": {"summary": "早安"}},
+            {"ts": NOW - 40, "text": "猫今天怎样", "why": "回访", "thought": {"summary": "问到猫"}},
+        ]
+        _req({"q": "猫", "limit": "10"})
+        out = asyncio.run(self.api.h_log())
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["data"]["total"], 1)
+        self.assertEqual(len(out["data"]["records"]), 1)
+        self.assertEqual(out["data"]["records"][0]["text"], "猫今天怎样")
+        _req({"q": "不存在", "limit": "10"})
+        out2 = asyncio.run(self.api.h_log())
+        self.assertEqual(out2["data"]["total"], 0)
+        self.assertEqual(out2["data"]["records"], [])
+
+    def test_panel_page_has_upgraded_tabs_and_controls(self):
+        page = (PLUGIN_ROOT / "views" / "panel" / "index.html").read_text(encoding="utf-8")
+        for marker in (
+            'data-tab="link"', 'id="tab-link"', "integrations?",
+            'id="whyQ"', 'id="logQ"', 'id="linkRefresh"', 'id="linkCopy"',
+            'id="actAllCheck"', 'id="copyResult"',
+            'id="settingsOnlyChanged"', 'id="settingsResetAll"',
+            "applySettingsFilter", "resetAllSettings", "syncSettingDom",
+        ):
+            self.assertIn(marker, page, f"面板缺少升级标记：{marker}")
 
 
 if __name__ == "__main__":
