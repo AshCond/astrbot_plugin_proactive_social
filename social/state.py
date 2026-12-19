@@ -36,7 +36,7 @@ from .threads import (
     loop_entries,
     promise_entries,
 )
-from .sanitize import sanitize_user_record
+from .sanitize import is_unusable_reply, sanitize_user_record
 from .throttle import throttle
 
 from astrbot.api import logger
@@ -2060,10 +2060,11 @@ class SocialState:
         `topics` 里带着 Core 的「〔她的身体与生活 v10〕」和 <system_reminder>。
         它们会被当成「对方说的话」喂回给模型，也会污染话题与时间锚点提取。
 
-        只跑一次（认 `_sanitized_v1` 标记）：这是全量遍历所有用户，180 人规模下
+        只跑一次（认 `_sanitized_v3` 标记）：这是全量遍历所有用户，180 人规模下
         每次启动都跑一遍不划算；而清洗是幂等的，跑一次就够。
+        v5.2.2 起同时把「她」旧话里的过期离开时长压成「很久」，避免再次喂回生成侧。
         """
-        if self.data.get("_sanitized_v1"):
+        if self.data.get("_sanitized_v3"):
             return
         try:
             touched = sum(
@@ -2076,6 +2077,8 @@ class SocialState:
             )
             return
         self.data["_sanitized_v1"] = True
+        self.data["_sanitized_v2"] = True
+        self.data["_sanitized_v3"] = True
         if touched:
             # 记下清洗规模，状态页能看：这个数字不为 0 就说明之前确实录进过框架内容
             self.data["_sanitized_users"] = int(self.data.get("_sanitized_users", 0)) + touched
@@ -3071,6 +3074,8 @@ class SocialState:
         u = self.user(bid, uid)
         ts = self._now()
         body = str(text or "").strip()
+        if is_unusable_reply(body):
+            return u
         conv = u.setdefault("conversation", [])
         conv.append(
             {
@@ -3167,7 +3172,10 @@ class SocialState:
         """
         u = self.user(bid, uid)
         ts = self._now()
-        body = str(text or "")[:CONVERSATION_TRUNCATE_LENGTH] if store_text else ""
+        raw_text = str(text or "")
+        if is_unusable_reply(raw_text):
+            raw_text = ""
+        body = raw_text[:CONVERSATION_TRUNCATE_LENGTH] if store_text else ""
 
         # 对话历史
         conv = u.setdefault("conversation", [])
@@ -3233,7 +3241,7 @@ class SocialState:
         # 正文同样受 store_message_text 约束（本函数的 body 与 record_spoken 都是这个
         # 口径）：关掉「更隐私」之后，主动消息原文不该还落 120 字在盘上。
         u["last_spoken"] = ts
-        u["last_spoken_text"] = str(text or "")[:120] if store_text else ""
+        u["last_spoken_text"] = raw_text[:120] if store_text else ""
 
         self.mark_dirty()
         return u

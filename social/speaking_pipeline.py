@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from astrbot.api import logger
 
 from . import mind_integration, open_items, simulated_message, thoughts
+from .sanitize import sanitize_prompt_target
 from .engine import (
     AFFECTION_FAMILIAR_WEIGHT,
     AFFECTION_INTEREST_WEIGHT,
@@ -777,6 +778,8 @@ async def _speak_inner(
         for e in recent_pro
         if str(e.get("text", "") or "").strip()
     ]
+    # 真实历史（含 AstrBot 会话库）里的过期离开时长不能原样进生成提示。
+    sanitize_prompt_target(u_copy)
     # v2.1.8：把「她平时怎么说话」也带上。人格设定是「她是谁」，真正决定像不像
     # 她的是最近几条真实回复的句长、语气词、标点。主动消息与正常聊天常串味，
     # 这里给她 4 条最近的出站原话当锚（见 _own_style_texts 的排除规则）。

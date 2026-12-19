@@ -71,7 +71,13 @@ from .config import (
 )
 from .core_bridge import CORE_SAID_MAX, CoreBridge
 from .input_state import InputStateNotifier, wait_reason as input_wait_reason
-from .sanitize import sanitize_incoming
+from .sanitize import (
+    has_stale_gap_mention,
+    is_unusable_reply,
+    sanitize_her_prompt_text,
+    sanitize_incoming,
+    sanitize_prompt_target,
+)
 from .textutil import usable_call_name
 from .anchors import (
     anchor_meta,
@@ -3158,23 +3164,43 @@ class SocialEngine:
         if limit <= 0:
             return []
 
+        def _clean_rows(rows: Any) -> List[Dict[str, Any]]:
+            cleaned: List[Dict[str, Any]] = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                item = dict(row)
+                if str(item.get("dir") or "").strip().lower() == "out":
+                    raw = str(item.get("text") or "")
+                    text = sanitize_her_prompt_text(raw)
+                    if not text:
+                        continue
+                    item["text"] = text
+                cleaned.append(item)
+            return cleaned
+
         # 账本里带 ts（`_splice_ledger_into_session` 按它插位）；会话库不带。
         ledger: List[Dict[str, Any]] = []
         for item in user.get("conversation") or []:
             if not isinstance(item, dict):
                 continue
+            direction = "out" if item.get("dir") == "out" else "in"
             text = str(item.get("text", "") or "").strip()
             if not text:
                 continue
+            if direction == "out":
+                text = sanitize_her_prompt_text(text)
+                if not text:
+                    continue
             ledger.append(
                 {
-                    "dir": "out" if item.get("dir") == "out" else "in",
+                    "dir": direction,
                     "text": text[:300],
                     "ts": _num(item.get("ts", 0.0) or 0.0),
                 }
             )
         if not session_history:
-            return _strip_ts(ledger)[-limit:]
+            return _clean_rows(_strip_ts(ledger)[-limit:])
 
         # **按时间排序，不按来源拼接**（v1.28.1）。
         #
@@ -3192,8 +3218,8 @@ class SocialEngine:
         # 做法：会话库保持原样当主干，只把账本里**它没有的**条目按 ts 插回正确位置。
         # 账本比会话库全（主动消息只在账本里），缺的正是这些；而主动消息全都带 ts，
         # 插得准。
-        return _strip_ts(
-            _splice_ledger_into_session(session_history, ledger, limit)
+        return _clean_rows(
+            _strip_ts(_splice_ledger_into_session(session_history, ledger, limit))
         )
 
     def _prepare_private_context(
@@ -3298,7 +3324,12 @@ class SocialEngine:
                 text = sanitize_incoming(content)
                 if not text or text.startswith("/"):
                     continue
-                out.append({"dir": "out" if role == "assistant" else "in", "text": text[:300]})
+                direction = "out" if role == "assistant" else "in"
+                if direction == "out":
+                    text = sanitize_her_prompt_text(text)
+                    if not text:
+                        continue
+                out.append({"dir": direction, "text": text[:300]})
             return out
         except Exception as e:
             logger.debug(f"[proactive_social] 读取会话历史失败: {e}")
@@ -8391,7 +8422,13 @@ class SocialEngine:
             if str(item.get("dir", "") or "") != "out":
                 continue
             text = str(item.get("text", "") or "").strip()
-            if not text or text in proactive or text in out:
+            if (
+                not text
+                or is_unusable_reply(text)
+                or has_stale_gap_mention(text)
+                or text in proactive
+                or text in out
+            ):
                 continue
             out.append(text)
             if len(out) >= max(1, int(limit)):
@@ -11199,6 +11236,10 @@ class SocialEngine:
             direction = str(row.get("dir") or "").strip().lower()
             if not text or direction not in ("in", "out"):
                 continue
+            if direction == "out" and (
+                is_unusable_reply(text) or has_stale_gap_mention(text)
+            ):
+                continue
             ts = _num(row.get("ts", 0) or 0) or at
             cid = f"conv:{int(ts)}:{direction}"
             if cid in seen:
@@ -12563,6 +12604,7 @@ class SocialEngine:
                 for e in recent_pro
                 if str(e.get("text", "") or "").strip()
             ]
+            sanitize_prompt_target(u_copy)
             # 预览路径同样要告诉模型「上一条主动消息没人接」（见 _speak_inner 处长注释）。
             u_copy["_proactive_unanswered"] = bool(
                 _num(u.get("last_proactive_sent", 0) or 0) > 0

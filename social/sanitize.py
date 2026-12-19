@@ -82,6 +82,135 @@ _FRAME_MARKERS = (
 
 CORE_BLOCK_MARK = "〔她的身体与生活"
 
+# 框架/模型接口失败时吐出来的“回复”不是她说过的话；只认足够特异的固定文案。
+ERROR_REPLY_MARKERS = (
+    "全局联系错误",
+    "稍后或等待",
+    "error occurred while processing agent request",
+    "all providers are unavailable",
+    "no available provider",
+    "llm 请求失败",
+    "模型调用失败",
+    "api 调用失败",
+)
+_PLACEHOLDER_MARKERS = (
+    "model response will be rendered here",
+    "response will be rendered here",
+    "will be rendered here",
+)
+_CN_NUMBER = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十百半几]+)"
+_SHORT_DURATION = re.compile(
+    r"(?:(?:快|快有|将近|足足|整整|差不多|隔了|走了|离开了|消失|失踪|连着|连续)\s*)?"
+    + _CN_NUMBER
+    + r"\s*个?\s*(?:多\s*)?(?:小时|钟头|分钟)\s*(?:多|左右|以上)?(?:了)?"
+)
+_DAY_DURATION = re.compile(
+    r"(?:隔了|走了|离开了|消失了|失踪了|没见|没聊|没回|整整|足足|连着|连续|快|将近|差不多)\s*"
+    + _CN_NUMBER
+    + r"\s*个?\s*天\s*(?:多|左右|了)?"
+)
+_DAY_BARE = re.compile(
+    _CN_NUMBER + r"\s*个?\s*天(?=(?:没|才|都|还|多|左右|了))"
+)
+_GAP_CONTEXT_RE = re.compile(
+    r"走|离开|出去|回来|隔|没见|没聊|没回|不在|消失|失踪|去哪|哪儿|哪了|哪去|"
+    r"去向|交代|糊弄|不打自招|追问|空档|"
+    r"那(?:[一二两三四五六七八九十\d]+)\s*个?\s*(?:小时|钟头)"
+)
+_GAP_CONTEXT_SPAN = 24
+_DURATION_PATTERNS = (_SHORT_DURATION, _DAY_DURATION, _DAY_BARE)
+
+
+def _is_gap_context(text: str, match: "re.Match[str]") -> bool:
+    window = text[max(0, match.start() - _GAP_CONTEXT_SPAN): match.end() + _GAP_CONTEXT_SPAN]
+    return bool(_GAP_CONTEXT_RE.search(window))
+
+
+def is_error_reply(text: Any) -> bool:
+    """Return whether text is a framework/provider failure notice, not speech."""
+    low = str(text or "").strip().lower()
+    if not low:
+        return False
+    return any(marker in low for marker in ERROR_REPLY_MARKERS)
+
+
+def is_unusable_reply(text: Any) -> bool:
+    """渲染占位符、框架报错文案都不是她真正说出口的话。"""
+    low = str(text or "").strip().lower()
+    if not low:
+        return False
+    return (
+        any(marker in low for marker in ERROR_REPLY_MARKERS)
+        or any(marker in low for marker in _PLACEHOLDER_MARKERS)
+    )
+
+
+def contains_gap_duration(text: Any) -> bool:
+    """Whether text contains a concrete gap/time-span phrase."""
+    out = str(text or "")
+    if not out:
+        return False
+    return bool(
+        _SHORT_DURATION.search(out)
+        or _DAY_DURATION.search(out)
+        or _DAY_BARE.search(out)
+    )
+
+
+def has_stale_gap_mention(text: Any) -> bool:
+    """Only absence/return duration phrases, not normal sleep/work durations."""
+    out = str(text or "")
+    if not out:
+        return False
+    for pattern in _DURATION_PATTERNS:
+        for match in pattern.finditer(out):
+            if _is_gap_context(out, match):
+                return True
+    return False
+
+
+def neutralize_stale_gap_mentions(text: Any) -> str:
+    """Replace only absence/return duration phrases with 「很久」. Idempotent."""
+    out = str(text or "")
+    if not out:
+        return out
+    for pattern in _DURATION_PATTERNS:
+        out = pattern.sub(
+            lambda match: "很久" if _is_gap_context(out, match) else match.group(0),
+            out,
+        )
+    return out
+
+
+def sanitize_her_prompt_text(text: Any) -> str:
+    """Prepare her past speech for prompt injection; empty means unusable."""
+    raw = str(text or "").strip()
+    if not raw or is_unusable_reply(raw):
+        return ""
+    return neutralize_stale_gap_mentions(raw)
+
+
+def sanitize_prompt_target(u_copy: Dict[str, Any]) -> None:
+    """Neutralize her old-ish prompt fields on a generation copy in place."""
+    if not isinstance(u_copy, dict):
+        return
+    if "last_spoken_text" in u_copy:
+        u_copy["last_spoken_text"] = sanitize_her_prompt_text(
+            u_copy.get("last_spoken_text")
+        )
+    recent = u_copy.get("_recent_proactive")
+    if isinstance(recent, list):
+        u_copy["_recent_proactive"] = [
+            cleaned
+            for cleaned in (sanitize_her_prompt_text(x) for x in recent)
+            if cleaned
+        ]
+
+
+def _is_outgoing_row(item: Dict[str, Any]) -> bool:
+    role = str(item.get("dir") or item.get("role") or "").strip().lower()
+    return role in ("out", "assistant", "bot")
+
 # 事实块的**块头**：`〔她的身体与生活 v10 uid=xxx〕`。Core 的块是「块头 + 换行 + 事实」。
 _CORE_BLOCK_HEAD = re.compile(r"〔她的身体与生活[^〕\n]{0,40}〕")
 
@@ -190,29 +319,80 @@ def sanitize_user_record(u: Dict[str, Any]) -> bool:
 
     conv = u.get("conversation")
     if isinstance(conv, list):
+        kept: List[Dict[str, Any]] = []
         for item in conv:
             if not isinstance(item, dict):
+                changed = True
                 continue
             text = sanitize_incoming(item.get("text"))
             if text != item.get("text"):
                 item["text"] = text
                 changed = True
-        # 清洗后变空的条目直接去掉，别留一条空消息在上下文里
-        kept: List[Dict[str, Any]] = [i for i in conv if isinstance(i, dict)
-                                      and str(i.get("text", "") or "").strip()]
+            # 清洗后变空的条目直接去掉；她自己那条是框架报错/占位符也去掉，
+            # 别让接口错误在下一轮当成“她说过的话”喂回模型。
+            if not str(item.get("text", "") or "").strip():
+                changed = True
+                continue
+            if _is_outgoing_row(item) and is_unusable_reply(item.get("text")):
+                changed = True
+                continue
+            if _is_outgoing_row(item):
+                old_gap = neutralize_stale_gap_mentions(item.get("text"))
+                if old_gap != item.get("text"):
+                    item["text"] = old_gap
+                    changed = True
+            kept.append(item)
         if len(kept) != len(conv):
             u["conversation"] = kept
             changed = True
 
     log = u.get("proactive_log")
     if isinstance(log, list):
+        kept_log = []
         for item in log:
             if not isinstance(item, dict):
+                kept_log.append(item)
                 continue
             text = sanitize_incoming(item.get("text"))
             if text != item.get("text"):
                 item["text"] = text
                 changed = True
+            if is_unusable_reply(text):
+                changed = True
+                continue
+            cleaned_log = neutralize_stale_gap_mentions(text)
+            if cleaned_log != text:
+                item["text"] = cleaned_log
+                changed = True
+            kept_log.append(item)
+        if len(kept_log) != len(log):
+            u["proactive_log"] = kept_log
+            changed = True
+
+    for key in ("last_spoken_text",):
+        value = u.get(key)
+        if not isinstance(value, str):
+            continue
+        if is_unusable_reply(value):
+            u[key] = ""
+            changed = True
+            continue
+        cleaned_value = neutralize_stale_gap_mentions(value)
+        if cleaned_value != value:
+            u[key] = cleaned_value
+            changed = True
+    mind_state = u.get("mind_state")
+    if isinstance(mind_state, dict):
+        value = mind_state.get("last_sent_text")
+        if isinstance(value, str):
+            if is_unusable_reply(value):
+                mind_state["last_sent_text"] = ""
+                changed = True
+            else:
+                cleaned_value = neutralize_stale_gap_mentions(value)
+                if cleaned_value != value:
+                    mind_state["last_sent_text"] = cleaned_value
+                    changed = True
 
     # 话题是从正文里提的，污染过的正文提出来的话题同样该清一遍
     topics = u.get("topics")
@@ -220,7 +400,8 @@ def sanitize_user_record(u: Dict[str, Any]) -> bool:
         cleaned_topics = []
         for t in topics:
             t = sanitize_incoming(t) if isinstance(t, str) else t
-            if isinstance(t, str) and t.strip() and t not in cleaned_topics:
+            if (isinstance(t, str) and t.strip()
+                    and not is_unusable_reply(t) and t not in cleaned_topics):
                 cleaned_topics.append(t)
         if cleaned_topics != topics:
             u["topics"] = cleaned_topics

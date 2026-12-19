@@ -50,6 +50,11 @@ from .verify import (
     strip_title_line,
 )
 
+from .sanitize import (
+    has_stale_gap_mention,
+    is_unusable_reply,
+    sanitize_her_prompt_text,
+)
 from .reasoning import (
     energy_descriptor,
     relationship_tier,
@@ -337,6 +342,8 @@ def _own_style_block(target: Dict[str, Any]) -> str:
                 samples.append(str(m.get("text") or ""))
     picked: List[str] = []
     for text in reversed(samples):          # 从最近一条往前取
+        if is_unusable_reply(text) or has_stale_gap_mention(text):
+            continue
         clean = _quote_text(text, QUOTE_MAX_CHARS)
         if clean and clean not in picked:
             picked.append(clean)
@@ -1728,9 +1735,18 @@ def _dialogue_lines(rows: Any, limit: int, chars: int, *, own: str, peer: str) -
     for row in rows[-limit:]:
         if not isinstance(row, dict):
             continue
-        label = labels.get(str(row.get("dir") or "").strip().lower())
-        text = _quote_text(row.get("text"), chars)
-        if text and label:
+        direction = str(row.get("dir") or "").strip().lower()
+        label = labels.get(direction)
+        if not label:
+            continue
+        raw_text = str(row.get("text") or "")
+        if direction == "out":
+            # 她自己的旧话是「时间被冻住」的复读源；进任何生成提示前先中和。
+            raw_text = sanitize_her_prompt_text(raw_text)
+            if not raw_text:
+                continue
+        text = _quote_text(raw_text, chars)
+        if text:
             lines.append(f"  {label}：{text}")
     return lines
 
@@ -3282,16 +3298,24 @@ class MessageGenerator:
 
         # Recent messages are user-scoped context, not style instructions.
         recent_pro = [
-            str(t or "").strip() for t in (target.get("_recent_proactive") or []) if str(t or "").strip()
+            cleaned
+            for cleaned in (
+                sanitize_her_prompt_text(t)
+                for t in (target.get("_recent_proactive") or [])
+            )
+            if cleaned
         ]
         if recent_pro:
             recent_out = recent_pro[-RECENT_OUT_COUNT:]
         else:
-            recent_out = [
-                str(m.get("text", "") or "").strip()
-                for m in target.get("conversation", [])
-                if isinstance(m, dict) and m.get("dir") == "out" and str(m.get("text", "") or "").strip()
-            ][-RECENT_OUT_COUNT:]
+            recent_out = []
+            for m in target.get("conversation", []):
+                if not isinstance(m, dict) or m.get("dir") != "out":
+                    continue
+                cleaned = sanitize_her_prompt_text(m.get("text"))
+                if cleaned:
+                    recent_out.append(cleaned)
+            recent_out = recent_out[-RECENT_OUT_COUNT:]
         out_block = ""
         if recent_out:
             blocks_out = ["【你最近发给TA的主动消息·仅作上下文】"]
@@ -3409,7 +3433,9 @@ class MessageGenerator:
                 last_msg = _peer_text(target.get("last_message"), 120)
                 if last_msg:
                     ref_lines.append(f"对方最近说过的：{last_msg}")
-                spoken = _peer_text(target.get("last_spoken_text"), 120)
+                spoken = _peer_text(
+                    sanitize_her_prompt_text(target.get("last_spoken_text")), 120
+                )
                 if spoken and "out_block" not in dropped:
                     # 不记这一笔，她下一句接不上自己刚才说的话，看起来就像换了个人
                     ref_lines.append(f"你自己上一句对TA说的是：{spoken}")
@@ -3621,6 +3647,12 @@ class MessageGenerator:
             if rules_text and "bad_examples" not in dropped:
                 parts.extend(["", "她说话的样子：", rules_text])
 
+            parts.extend([
+                "",
+                "时间口径：历史消息或旧证据里出现过的具体时长（几小时、几个钟头等）"
+                "可能已经过期，不要复述；本轮背景没有明确给出当前间隔时，"
+                "不要报具体时长数字。",
+            ])
 
             if is_closer:
                 parts.append("A missing reply creates no obligation; do not pressure the recipient.")

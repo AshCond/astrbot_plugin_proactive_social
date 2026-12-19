@@ -21,6 +21,13 @@ from typing import Any, Dict, List, Optional
 
 from astrbot.api import logger
 
+from .sanitize import (
+    has_stale_gap_mention,
+    is_unusable_reply,
+    neutralize_stale_gap_mentions,
+    sanitize_her_prompt_text,
+)
+
 THOUGHT_REPEAT_DAYS = 7.0
 THOUGHT_OPPORTUNITY_TTL = 6 * 3600.0
 THOUGHT_HISTORY_MAX = 30
@@ -121,9 +128,19 @@ def _conversation_rows(u_copy: Dict[str, Any]) -> List[Dict[str, Any]]:
         text = _clean(item.get("text") or item.get("content") or "", 300)
         if not text:
             continue
+        direction = (
+            "out" if str(item.get("dir") or item.get("role") or "") in ("out", "assistant", "bot")
+            else "in"
+        )
+        # 「最近真实的对话」不能把她自己带旧间隔数字的话再当成证据喂回模型；
+        # 接口报错文案同理，都不是她真正说过的内容。
+        if direction == "out" and (
+            is_unusable_reply(text) or has_stale_gap_mention(text)
+        ):
+            continue
         rows.append(
             {
-                "dir": "out" if str(item.get("dir") or item.get("role") or "") in ("out", "assistant", "bot") else "in",
+                "dir": direction,
                 "text": text,
                 "ts": _num(item.get("ts")),
             }
@@ -203,7 +220,7 @@ def build_thought(
 
     def add_candidate(source: str, summary: str, fact: str, kind: str, weight: float, key_text: str = "") -> None:
         summary = _clean(summary, 110)
-        if not summary:
+        if not summary or is_unusable_reply(summary) or is_unusable_reply(fact):
             return
         key = _key(key_text or summary)
         if not key:
@@ -400,7 +417,11 @@ def compose_simulated_message(
             who = "你" if row["dir"] == "out" else "对方"
             lines.append("  " + who + "：" + _clean(row["text"], 90))
     if core_context:
-        cleaned = "\n".join(_clean(x, 160) for x in str(core_context).splitlines()[:4] if x.strip())
+        cleaned = "\n".join(
+            _clean(neutralize_stale_gap_mentions(x), 160)
+            for x in str(core_context).splitlines()[:4]
+            if x.strip() and not is_unusable_reply(x)
+        )
         if cleaned:
             lines.append(cleaned)
     lines.append("【起念依据｜内部背景，不是台词】")
@@ -419,12 +440,18 @@ def compose_simulated_message(
     if style_block:
         lines.append(style_block)
     recent_pro = [
-        _clean(x, 60)
+        _clean(sanitize_her_prompt_text(x), 60)
         for x in (u_copy.get("_recent_proactive") or [" ".join(str(e.get("text", "")).split()) for e in (u.get("proactive_log") or [])[-3:] if isinstance(e, dict)])
-        if _clean(x, 60)
+        if _clean(sanitize_her_prompt_text(x), 60)
+        and not is_unusable_reply(x)
+        and not has_stale_gap_mention(x)
     ]
     if recent_pro:
         lines.append("你最近已经主动说过：" + " / ".join(recent_pro[-2:]) + "。别重复同样的话。")
+    lines.append(
+        "时间口径：旧消息或旧证据里出现过的具体时长可能已经过期，不要复述；"
+        "本轮背景没有明确给出当前间隔时，不要报出具体时长数字。"
+    )
     lines.append(
         "请以" + (her or "你自己") + "平时的样子，结合当前对话和角色此刻的状态，"
         "自然地对" + target + "开口。起念依据只是背景，可以自然转述、联想、只提其中一部分；"

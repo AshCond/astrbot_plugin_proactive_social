@@ -14,6 +14,24 @@
 -->
 
 
+## v5.2.2 — 主动生成提示里的旧间隔统一封口（2026-12-20）
+
+- **用户可观察**：主动消息生成不再从 AstrBot 会话库、插件账本的 `conversation`、`last_spoken_text`、`_recent_proactive` 或声音样例里读到自己带具体时长的旧话；关于“走了几个钟头”的对话证据不会再成为证据卡或上下文。
+- **改动**：`social/sanitize.py` 增加 `has_stale_gap_mention` / `neutralize_stale_gap_mentions` / `sanitize_her_prompt_text` / `sanitize_prompt_target`；`sanitize_user_record` 同时对出站会话、主动日志、`last_spoken_text`、`mind_state.last_sent_text` 里的旧间隔做中和，迁移标记升为 `_sanitized_v3`；`engine._load_session_history`、`_generation_conversation`、`_own_style_texts`、`_cards_from_conversation` 以及主路径/预览两处生成副本都先清洗“她”的旧话；`generator._dialogue_lines`、生成提示上下文、`_own_style_block` 与 `thoughts` 证据同步过滤；`mind/pipeline.post_send` 的 `last_sent_text` 也不再保留过期时长。
+- **原因**：v5.2.1 只检查了 `thoughts` 的“最近真实对话”和声音样例，但 `generator` 还会从会话库合并历史，并把 `conversation`、`last_spoken_text`、`_recent_proactive` 等字段直接格式化进主动消息提示，旧数字仍有完整回喂路径。
+- **理由**：生成侧是输入，按“她自己的旧话”过滤即可，不改模型输出；只中和离开/回来的时长语境，保留“昨晚只睡了四个钟头”等正常陈述；迁移只跑一次且幂等。
+- **边界**：不改配置项；不改入站用户原话；不删除旧 state 的其它字段；`_sanitized_v3` 只做一次性的文本中和。
+- **测试**：完整 `pytest tests -q` —— RAN 4010 / PASS 4010 / FAIL 0 / ERR 0（100.29 秒）。新增 `tests/test_v522_gap_prompt_sources.py` 7 条覆盖语境判断、迁移中和、生成副本、会话历史、对话格式与声音样例。
+
+## v5.2.1 — 修复复读证据与报错文案污染（2026-12-20）
+
+- **用户可观察**：主动消息的“你们最近真实的对话”与声音样本不再引用她自己带具体时长的旧话或接口报错文案；状态里的报错文案在启动迁移时从出站会话、主动日志、话题、`last_spoken_text` 与 `mind_state.last_sent_text` 中清掉，新的报错回复不会写入这些字段。
+- **改动**：`social/sanitize.py` 增加 `is_error_reply` / `is_unusable_reply` / `contains_gap_duration`，`sanitize_user_record` 过滤出站报错行与报错话题；`record_spoken` 忽略报错回复，`record_outgoing` 不持久化报错正文，`MindPipeline.post_send` 过滤 `last_sent_text`；`thoughts._conversation_rows` 与 `generator._own_style_block` 排除带旧间隔时长或报错的她自己的话；迁移标记升级为 `_sanitized_v2`。
+- **原因**：`thoughts.compose_simulated_message` 原样取最后 6 条 conversation，她带“四个钟头”的旧话或接口报错会作为“真实对话”再次喂给模型；同样的报错文案也被 `record_spoken` / `record_outgoing` / `mind_state` 写入 state.json。
+- **理由**：只在“出站且命中固定报错文案/带具体时长”的情况下过滤，用户原话、普通对话与正常风格样本全部保留；迁移只在启动时跑一次并幂等。
+- **边界**：不改配置项；不删除入站用户消息；旧 state 的其它字段保持原样，只有被判定为出站报错/旧间隔时长的内容被移除。
+- **测试**：完整 `pytest tests -q` —— RAN 4003 / PASS 4003 / FAIL 0 / ERR 0（96.79 秒）。新增 `tests/test_v521_parrot_fix.py` 7 条覆盖报错/时长时间判定、迁移清洗、出站写入过滤、`last_sent_text`、最近对话与声音样本过滤。
+
 ## v5.2.0 — 联动面板与实用化升级（2026-12-19）
 
 - **用户可观察**：面板新增「联动」页，把 Core、门面、信号写回、记忆、LLM、模型和发送通道分成独立卡片显示，支持重新探测与一键复制诊断；裁决与记录页新增关键词搜索、匹配总数和最多 200 条显示；操作页新增「全部检查」、复制结果、真实发送前确认和执行期间按钮锁定；设置页搜索同时过滤常用项，新增「只看改过的」、已改标记、单项恢复默认和批量恢复改动，常用项与全部配置里同一键的显示保持同步。

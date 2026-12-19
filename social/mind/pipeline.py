@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from astrbot.api import logger
 
 from . import behaviors, fsm
+from ..sanitize import is_unusable_reply
 
 _NOISE = re.compile(r"[\s，。！？、,.!?;:；：\"'“”‘’（）()\[\]【】…—~～]+")
 _GAP_QUESTION = re.compile(
@@ -246,7 +247,9 @@ class MindPipeline:
         st["sent_at"] = moment
         st["waiting_since"] = moment
         st["ignored_at"] = 0.0
-        st["last_sent_text"] = str((segments or [""])[0] or "")[:200]
+        sent_text = str((segments or [""])[0] or "")
+        from ..sanitize import sanitize_her_prompt_text
+        st["last_sent_text"] = sanitize_her_prompt_text(sent_text)[:200]
         # 发出去之后的基础唤醒：期待与轻微紧张（后续由 tick 演化）。
         st["affect"] = behaviors.apply_affect(
             st.get("affect") or {}, {"affect": {"tension": 0.06, "arousal": 0.05, "valence": 0.03}}
