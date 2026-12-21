@@ -2714,6 +2714,76 @@ class SocialEngine:
                 return False
         return False
 
+    @staticmethod
+    def _history_content_text(raw: Any) -> str:
+        if isinstance(raw, str):
+            return raw.strip()
+        if isinstance(raw, (list, tuple)):
+            return "".join(
+                str(part.get("text") or "") if isinstance(part, dict)
+                else str(part or "")
+                for part in raw
+            ).strip()
+        if isinstance(raw, dict):
+            return str(raw.get("text") or "").strip()
+        return str(raw or "").strip()
+
+    async def _forget_simulated_trigger_message(self, umo: str, trigger_text: str) -> bool:
+        """把模拟触发用的那条假用户消息从 AstrBot 会话历史里撤掉。
+
+        只撤「与本次触发正文完全一致、且后面已经有助手回复」的最后一条 user 记录：
+        失败/不匹配都只少删一条，绝不碰真实用户消息。没有会话管理器时静默跳过。
+        """
+        body = str(trigger_text or "").strip()
+        if not body or not umo:
+            return False
+        try:
+            cm = getattr(self.context, "conversation_manager", None)
+            if cm is None:
+                return False
+            get_cid = getattr(cm, "get_curr_conversation_id", None)
+            get_conv = getattr(cm, "get_conversation", None)
+            update = getattr(cm, "update_conversation", None)
+            if not (callable(get_cid) and callable(get_conv) and callable(update)):
+                return False
+            cid = await get_cid(umo)
+            if not cid:
+                return False
+            conv = await get_conv(umo, cid)
+            raw_history = getattr(conv, "history", "") if conv is not None else ""
+            if isinstance(raw_history, list):
+                loaded = raw_history
+            elif raw_history:
+                try:
+                    loaded = json.loads(raw_history)
+                except (TypeError, ValueError):
+                    loaded = []
+            else:
+                loaded = []
+            if not isinstance(loaded, list):
+                return False
+            history = [m for m in loaded if isinstance(m, dict)]
+            hit = -1
+            for idx in range(len(history) - 1, -1, -1):
+                row = history[idx]
+                if str(row.get("role") or "") != "user":
+                    continue
+                if self._history_content_text(row.get("content")) != body:
+                    continue
+                if any(str(r.get("role") or "") == "assistant" for r in history[idx + 1:]):
+                    hit = idx
+                break
+            if hit < 0:
+                return False
+            history.pop(hit)
+            await update(umo, cid, history=history)
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 清理模拟触发消息失败（不影响出站记账）: {exc}")
+            return False
+
     def _remember_open_closed(
         self, umo: str, uid: str, about: str, result: str = "", kind: str = "loop", *, bid: str = ""
     ) -> None:
@@ -6138,6 +6208,107 @@ class SocialEngine:
             return extra
         return base + "\n" + extra
 
+    def _core_round_context(self, bid: str, uid: str) -> Dict[str, Any]:
+        """一轮内按人缓存的 Core 上下文：brief.relationship 与 psyche。
+
+        只读、失败即空；决策层（念头推力、候选资格）和生成层（_apply_core_brief）
+        各取所需。缓存 15 秒，避免同一轮对同一个人反复问门面；真实聊天之后的
+        下一轮心跳会重新取，不会长期拿旧状态。
+        """
+        try:
+            cache = getattr(self, "_core_context_cache", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._core_context_cache = cache
+            key = (str(bid), str(uid))
+            now_m = time.monotonic()
+            hit = cache.get(key)
+            if isinstance(hit, tuple) and len(hit) == 2:
+                try:
+                    fresh = now_m - float(hit[0] or 0.0) < 15.0
+                except (TypeError, ValueError):
+                    fresh = False
+                if fresh and isinstance(hit[1], dict):
+                    return hit[1]
+            brief = None
+            try:
+                brief = SocialEngine._core_brief(self, bid, uid)
+            except Exception:
+                brief = None
+            psyche: Dict[str, Any] = {}
+            try:
+                facade, route = SocialEngine._core_route(self, bid, uid)
+                if route.role_id:
+                    psyche = core_facade.psyche(facade, route.role_id, uid)
+            except Exception:
+                psyche = {}
+            rel = {}
+            if isinstance(brief, dict) and isinstance(brief.get("relationship"), dict):
+                rel = brief.get("relationship") or {}
+            out = {
+                "brief": brief if isinstance(brief, dict) else {},
+                "relationship": rel,
+                "psyche": psyche if isinstance(psyche, dict) else {},
+            }
+            cache[key] = (now_m, out)
+            if len(cache) > 512:
+                cache.clear()
+            return out
+        except Exception:
+            return {"brief": {}, "relationship": {}, "psyche": {}}
+
+    @staticmethod
+    def _relation_view(relationship: Any) -> Dict[str, Any]:
+        """把门面relationship块压成决策层够用的几项；缺失/不可用返回空。"""
+        if not isinstance(relationship, dict):
+            return {}
+        out: Dict[str, Any] = {}
+        lt = relationship.get("long_term")
+        if isinstance(lt, dict) and bool(lt.get("available")):
+            try:
+                out["stage"] = int(lt.get("stage_id") or 0)
+            except (TypeError, ValueError):
+                out["stage"] = 0
+            out["stage_label"] = str(
+                lt.get("stage_name") or lt.get("stage_phrase") or ""
+            )
+            try:
+                out["turns"] = int(lt.get("turns") or 0)
+            except (TypeError, ValueError):
+                out["turns"] = 0
+            try:
+                out["days"] = float(lt.get("days") or 0.0)
+            except (TypeError, ValueError):
+                out["days"] = 0.0
+        af = relationship.get("affect")
+        if isinstance(af, dict) and bool(af.get("available")):
+            out["affect"] = str(af.get("stage") or "")
+            out["affect_label"] = str(af.get("label") or "")
+            out["affinity"] = af.get("affinity")
+            out["milestone"] = str(af.get("milestone") or "")
+        return out
+
+    @staticmethod
+    def _psyche_concern(psyche: Any) -> str:
+        """取此刻真正浮上来的那条心事原文；没有/不可用返回空。"""
+        if not isinstance(psyche, dict) or not bool(psyche.get("available")):
+            return ""
+        concerns = psyche.get("concerns") or []
+        rum = set()
+        raw_rum = psyche.get("rumination") or []
+        if isinstance(raw_rum, (list, tuple, set)):
+            rum = {str(x) for x in raw_rum if str(x)}
+        if isinstance(concerns, (list, tuple)):
+            for c in concerns:
+                if not isinstance(c, dict):
+                    continue
+                key = str(c.get("key") or "")
+                if bool(c.get("ruminating")) or (key and key in rum):
+                    text = str(c.get("text") or "").strip()
+                    if text:
+                        return text[:240]
+        return ""
+
     def _core_brief(
         self,
         bid: str,
@@ -6185,6 +6356,22 @@ class SocialEngine:
         """
         if isinstance(brief, dict):
             u_copy["_brief"] = brief
+            rel = brief.get("relationship")
+            if isinstance(rel, dict) and rel:
+                u_copy["_relationship_context"] = rel
+                lt = rel.get("long_term")
+                if isinstance(lt, dict) and bool(lt.get("available")):
+                    try:
+                        u_copy["_relation_stage"] = int(lt.get("stage_id") or 0)
+                    except (TypeError, ValueError):
+                        u_copy["_relation_stage"] = 0
+                    u_copy["_relation_stage_label"] = str(
+                        lt.get("stage_name") or lt.get("stage_phrase") or ""
+                    )
+                af = rel.get("affect")
+                if isinstance(af, dict) and bool(af.get("available")):
+                    u_copy["_relation_affect"] = str(af.get("stage") or "")
+                    u_copy["_relation_affect_label"] = str(af.get("label") or "")
         snap = user_core if isinstance(user_core, dict) else {}
         local = u if isinstance(u, dict) else {}
         block = brief.get("user") if isinstance(brief, dict) else {}
@@ -6770,6 +6957,17 @@ class SocialEngine:
                     else 1.0
                 )
                 cue = live_cue(u, now) if self.cfg.cue_followup else None
+                # v5.3.0 产消之桥：Core 心理层此刻确实有浮上来的心事时，给念头
+                # 一点有限推力（速率最多 +25%）；没有心事/旧 Core/读失败时为 0，
+                # 与旧行为完全一致。不碰额度、冷却、安静时段与等待回复保护。
+                _inner_push = 0.0
+                try:
+                    _ctx = SocialEngine._core_round_context(self, bid, uid)
+                    _inner_push = desire.inner_push_from_psyche(_ctx.get("psyche"))
+                except Exception as _exc:
+                    logger.debug(
+                        f"[proactive_social] 读取 Core 心理账失败（{uid}）：{_exc}"
+                    )
                 urge = desire.settle(
                     u,
                     now,
@@ -6779,6 +6977,7 @@ class SocialEngine:
                     rhythm=rhythm,
                     quiet=quiet_for_user,
                     live_cue=bool(cue),
+                    inner_push=_inner_push,
                 )
                 # 念头天花板：只防长期不结算攒出离谱值；克制由 effective_gate 按 streak 抬门槛承担。
                 # 2.0.8 起天花板 3.0→4.0，与门槛的量程拉开了：门槛最高 2.85（2.10+抖动
@@ -9331,6 +9530,9 @@ class SocialEngine:
                     # 余韵也可能只在 Core 那边（user 条目是 Core 落盘的副本，
                     # 老数据或刚收场那次都可能还没同步过来）。
                     _after = _num(_snap.get("ccb_aftercare_until"), _after)
+            _rel_ctx = SocialEngine._core_round_context(self, bid, uid)
+            _rel = SocialEngine._relation_view(_rel_ctx.get("relationship"))
+            _person = SocialEngine._psyche_concern(_rel_ctx.get("psyche"))
             return impulse.pick(
                 self.cfg,
                 self._impulse_quota(bid),
@@ -9342,6 +9544,9 @@ class SocialEngine:
                 aftercare_until=_after,
                 libido=_lib,
                 base_libido=_base,
+                relation_stage=_rel.get("stage"),
+                affect_stage=str(_rel.get("affect") or ""),
+                psyche_concern=_person,
                 tz_offset_minutes=self._clock_offset_for(bid),
             )
         except Exception as e:
@@ -9907,21 +10112,26 @@ class SocialEngine:
                                 + 1
                             )
                             continue
+                        # 关系档位/好感/温度先算一次，由头与冲动层共用；主由头
+                        # 路径此前没传这组值，关系温度只剩提示词里的形容词。
+                        _rel_tier, _rel_aff, _rel_warmth = SocialEngine._tier_of(
+                            self, bid, uid, u, core_root, now
+                        )
                         picks = self._anchor_pick(
                             u, bodies.get((bid, instance)), now,
+                            tier=str(_rel_tier or ""),
+                            affection=_rel_aff,
+                            warmth=_rel_warmth,
                             last_talk=self._core_last_interaction(core_root, bid, uid),
                         )
                         if not picks:
                             # v4.1.0：没有具体由头时先问冲动层。原来这里直接 continue，
                             # 于是「日程平淡 + 手上没话题」的人永远进不了候选——用户说的
                             # 「不主动」有一半是在这里消失的，不是被闸门拦的。
-                            _imp_tier, _imp_aff, _ = SocialEngine._tier_of(
-                                self, bid, uid, u, core_root, now
-                            )
                             _imp = SocialEngine._impulse_pick(
                                 self, bid, uid, u, now,
-                                tier=str(_imp_tier or ""),
-                                affection=_imp_aff,
+                                tier=str(_rel_tier or ""),
+                                affection=_rel_aff,
                                 core_root=core_root,
                             )
                             if _imp:
@@ -10846,6 +11056,7 @@ class SocialEngine:
                 return
             summary = str(meta.get("summary") or "").strip()
             source = str(meta.get("source") or "").strip()
+            trigger_text = str(pending.get("message_text") or "").strip()
             why = f"模拟用户消息触发（{source or '日常'}）：{summary}" if summary else "模拟用户消息触发"
             try:
                 self.state.record_outgoing(
@@ -10914,6 +11125,10 @@ class SocialEngine:
                 self._delivery_record(bid, uid, "delivered", now)
             except Exception:
                 pass
+            try:
+                await self._forget_simulated_trigger_message(umo, trigger_text)
+            except Exception as exc:
+                logger.debug(f"[proactive_social] 清理模拟触发消息失败: {exc}")
             self._m["sent_total"] = int(self._m.get("sent_total", 0)) + 1
             self._m["last_sent"] = now
             self._m["sim_sent_total"] = int(self._m.get("sim_sent_total", 0)) + 1

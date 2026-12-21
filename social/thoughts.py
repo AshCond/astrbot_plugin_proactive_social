@@ -403,9 +403,9 @@ def compose_simulated_message(
     except Exception:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
     day_lines = _brief_day_lines(engine, u_copy, u_copy.get("_brief"))
-    conv_rows = _conversation_rows(u_copy)[-6:]
+    conv_rows = _conversation_rows(u_copy)[-4:]
     lines: List[str] = []
-    lines.append("【这是角色自己的起念背景，不是对方真的发来的消息，也不是要照念的台词。】")
+    lines.append("【角色自己的起念背景，不是对方消息，也不是要照念的台词。】")
     lines.append("现在是 " + when + "。")
     if day_lines:
         lines.append("你这边：" + "；".join(day_lines))
@@ -415,7 +415,7 @@ def compose_simulated_message(
         lines.append("你们最近真实的对话：")
         for row in conv_rows:
             who = "你" if row["dir"] == "out" else "对方"
-            lines.append("  " + who + "：" + _clean(row["text"], 90))
+            lines.append("  " + who + "：" + _clean(row["text"], 70))
     if core_context:
         cleaned = "\n".join(
             _clean(neutralize_stale_gap_mentions(x), 160)
@@ -448,12 +448,9 @@ def compose_simulated_message(
     ]
     if recent_pro:
         lines.append("你最近已经主动说过：" + " / ".join(recent_pro[-2:]) + "。别重复同样的话。")
+    lines.append("旧时长可能已过期，不要报具体间隔数字。")
     lines.append(
-        "时间口径：旧消息或旧证据里出现过的具体时长可能已经过期，不要复述；"
-        "本轮背景没有明确给出当前间隔时，不要报出具体时长数字。"
-    )
-    lines.append(
-        "请以" + (her or "你自己") + "平时的样子，结合当前对话和角色此刻的状态，"
+        "请以" + (her or "你自己") + "平时的样子，结合此刻状态和最近对话，"
         "自然地对" + target + "开口。起念依据只是背景，可以自然转述、联想、只提其中一部分；"
         "不要复述摘要、证据或来源，不要解释这条上下文，不要提「模拟」两个字。"
         "不要为了变化编造新经历，也不要要求对方回复。"

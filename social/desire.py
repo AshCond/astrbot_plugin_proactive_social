@@ -380,6 +380,27 @@ def momentum_factor(user: Dict[str, Any], now: float) -> float:
     return 1.0 + (MOMENTUM_MAX - 1.0) * ratio
 
 
+def inner_push_from_psyche(psyche: Any) -> float:
+    """Core 心理账 → 念头的有限推力。
+
+    只有她此刻确实有浮上来的心事（ruminating concern / rumination 非空）才推；
+    没有心事、旧 Core、读失败一律 0。封顶 0.25（速率系数 +25%），不会把
+    「普通一句主动」变成高频打扰。"""
+    if not isinstance(psyche, dict) or not bool(psyche.get("available")):
+        return 0.0
+    concerns = psyche.get("concerns") or []
+    rum = psyche.get("rumination") or []
+    active = bool(rum) if isinstance(rum, (list, tuple, set)) else False
+    if not active and isinstance(concerns, (list, tuple)):
+        active = any(
+            isinstance(c, dict) and bool(c.get("ruminating")) for c in concerns
+        )
+    if not active:
+        return 0.0
+    pressure = clamp(_float(psyche.get("pressure", 0.0), 0.0), 0.0, 1.0)
+    return round(min(0.25, max(0.0, pressure * 0.25)), 4)
+
+
 def settle(
     user: Dict[str, Any],
     now: float,
@@ -390,6 +411,7 @@ def settle(
     rhythm: Optional[float] = None,
     quiet: bool = False,
     live_cue: bool = False,
+    inner_push: float = 0.0,
 ) -> float:
     """把 urge 结算到现在这一刻，返回结算后的念头值。
 
@@ -410,6 +432,7 @@ def settle(
         rhythm: 对方作息系数，None 表示自行判断
         quiet: 现在是否在安静时段
         live_cue: 是否有到点的由头（由头会额外推一把）
+        inner_push: Core 心理层的心事推力（0~0.25）；没有心事时必须为 0
 
     Returns:
         结算后的 urge
@@ -464,6 +487,8 @@ def settle(
             rhythm_value = 1.0
         factor = rhythm_value * clamp(_float(mood_factor, 1.0), 0.0, 1.5)
         factor *= momentum_factor(user, now)
+        # 心理层的心事只按时间积分地推一小把；同一秒里多次 settle 不会重复加。
+        factor *= 1.0 + clamp(_float(inner_push, 0.0), 0.0, 0.25)
         if quiet:
             factor *= 0.12
         urge += hours * rate * factor

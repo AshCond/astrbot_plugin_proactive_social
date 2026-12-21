@@ -224,6 +224,9 @@ async def _speak_simulated(
             "summary": thought.summary,
             "key": thought.dedupe_key,
             "umo": umo,
+            # 出站确认后据此从 AstrBot 会话历史里撤掉这条模拟用户消息，
+            # 只保留角色真正说出的回复。
+            "message_text": str(message_text or "")[:4000],
             "at": now,
             "injected_at": 0.0,
             "generation_at": 0.0,

@@ -39,6 +39,9 @@ KIND_ATTENTION = "want_attention"
 # 那条由头）分开：那条是日程/身体状态派生出来的外部事实，这条是她在余韵里
 # 或欲望涨上来时，自己想说的身体。
 KIND_BODY_SHARE = "body_share"
+# Core 心理层浮上来的「心里惦记的事」。它不是外部事实，也不是空泛的想说话，
+# 而是她此刻确实在琢磨的一件关于这个人的事；文本由 Core 的心理账提供。
+KIND_PSYCHE = "psyche_concern"
 
 KIND_LABELS = {
     KIND_SUDDEN: "忽然想说",
@@ -46,6 +49,7 @@ KIND_LABELS = {
     KIND_BORED: "闲着闷",
     KIND_ATTENTION: "想被注意到",
     KIND_BODY_SHARE: "身体想说",
+    KIND_PSYCHE: "心里惦记的事",
 }
 
 # 每类冲动的由头候选。写的是「她心里的那句话」，不是要发出去的成品。
@@ -188,12 +192,17 @@ def candidates(
     aftercare_until: float = 0.0,
     libido: float = 0.0,
     base_libido: float = 0.0,
+    relation_stage: Optional[int] = None,
+    affect_stage: str = "",
+    psyche_concern: str = "",
 ) -> List[str]:
-    """这一刻哪些冲动成立。顺序**不是**优先级：`pick` 在成立的类别里平权随机。
+    """这一刻哪些冲动成立。顺序**不是**优先级：`pick` 按有限权重随机。
 
-    顺序只是「判据由严到宽」的书写次序。早先这里写的是「前面的更像人、更该先
-    出现」，但 `pick` 从来没有按顺序加权（见那里的说明）；注释与行为相反会让
-    后来的人以为这是一条排序规则，改掉注释、不改随机。
+    关系阶段/短期 affect 只做**准入与降权**，不改变配额、冷却和念头门槛：
+    * 低关系阶段不出「想 TA / 想被注意到」；
+    * 负向 affect（avoidant/hurt）抑制想念与求关注，不责怪也不索要安慰；
+    * 正向 affect + 较近关系才小幅提高想念权重；
+    * 没有 relation_stage / affect_stage（旧 Core）时与旧行为完全一致。
     
 
     判据尽量少而硬：
@@ -217,6 +226,14 @@ def candidates(
         streak = 0
     last_seen = _num(u.get("last_seen", 0) or 0)
     silent_hours = (float(now) - last_seen) / 3600.0 if last_seen > 0 else 0.0
+    try:
+        stage = int(relation_stage) if relation_stage is not None else None
+    except (TypeError, ValueError):
+        stage = None
+    _affect = str(affect_stage or "").strip().lower()
+    _negative = _affect in ("avoidant", "hurt")
+    _positive = _affect in ("relaxed", "lively", "warm", "close", "affectionate")
+    _too_early = stage is not None and stage < 1
     # 身体想说：余韵里（刚收场，身体还没退下去）优先；或者亲近欲确实比
     # 她自己的基线高。只对非生人档成立——把身体细节说给一个刚认识的人，
     # 不是「表达自己」，是越界。
@@ -228,12 +245,27 @@ def candidates(
         or (_lib > 0.0 and _base > 0.0 and _lib - _base >= BODY_DESIRE_RISE)
     ):
         out.append(KIND_BODY_SHARE)
-    if streak >= 2 and not low:
+    if (
+        streak >= 2 and not low and not _negative and not _too_early
+    ):
         out.append(KIND_ATTENTION)
-    if not low and _num(affection, 0.0) >= 30.0 and silent_hours >= 6.0:
+    if (
+        not low
+        and not _negative
+        and _num(affection, 0.0) >= 30.0
+        and silent_hours >= 6.0
+        and not _too_early
+    ):
         out.append(KIND_MISS)
     if 10 <= h <= 21:
         out.append(KIND_BORED)
+    if (
+        str(psyche_concern or "").strip()
+        and not low
+        and not _negative
+        and not _too_early
+    ):
+        out.append(KIND_PSYCHE)
     out.append(KIND_SUDDEN)
     return out
 
@@ -250,6 +282,9 @@ def pick(
     aftercare_until: float = 0.0,
     libido: float = 0.0,
     base_libido: float = 0.0,
+    relation_stage: Optional[int] = None,
+    affect_stage: str = "",
+    psyche_concern: str = "",
     tz_offset_minutes: Optional[float] = None,
     rng: Optional[random.Random] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -267,20 +302,57 @@ def pick(
     kinds = candidates(
         u, now, tier=tier, affection=affection, hour=hour,
         aftercare_until=aftercare_until, libido=libido,
-        base_libido=base_libido,
+        base_libido=base_libido, relation_stage=relation_stage,
+        affect_stage=affect_stage, psyche_concern=psyche_concern,
     )
     if not kinds:
         return None
     chooser = rng or random
-    # 平权随机，不按顺序加权：candidates() 已经把不成立的类别筛掉了，
-    # 再人为让「想被注意到」优先，就会变成每次被冷落都先说那一句。
-    kind = chooser.choice(kinds)
-    texts = (
-        _BODY_TEXTS[KIND_BODY_SHARE]
-        if kind == KIND_BODY_SHARE
-        else (_TEXTS.get(kind) or _TEXTS[KIND_SUDDEN])
-    )
-    text = chooser.choice(texts)
+    try:
+        stage = int(relation_stage) if relation_stage is not None else None
+    except (TypeError, ValueError):
+        stage = None
+    _affect = str(affect_stage or "").strip().lower()
+    _positive = _affect in ("relaxed", "lively", "warm", "close", "affectionate")
+    # 有限权重：在成立的类别里做有界加权，不再平权随机。
+    # 关系温度只调这些小系数，不出现某个动机长期接近 100%。
+    weights: Dict[str, float] = {}
+    for k in kinds:
+        if k == KIND_MISS:
+            w = 1.25 if (_positive and stage is not None and stage >= 2) else 0.9
+        elif k == KIND_ATTENTION:
+            w = 0.8
+        elif k == KIND_BORED:
+            w = 1.0 if _positive else 0.85
+        elif k == KIND_SUDDEN:
+            w = 0.9
+        elif k == KIND_PSYCHE:
+            w = 1.2 if _positive else 1.0
+        else:
+            w = 1.0
+        weights[k] = max(0.5, min(2.0, w))
+    if hasattr(chooser, "random"):
+        total = sum(weights[k] for k in kinds)
+        pick_at = chooser.random() * total
+        acc = 0.0
+        kind = kinds[-1]
+        for k in kinds:
+            acc += weights[k]
+            if pick_at <= acc:
+                kind = k
+                break
+    else:
+        # 测试注入的确定性 chooser 只实现 choice()。
+        kind = chooser.choice(kinds)
+    if kind == KIND_PSYCHE:
+        text = str(psyche_concern or "").strip()
+    else:
+        texts = (
+            _BODY_TEXTS[KIND_BODY_SHARE]
+            if kind == KIND_BODY_SHARE
+            else (_TEXTS.get(kind) or _TEXTS[KIND_SUDDEN])
+        )
+        text = chooser.choice(texts)
     if text in _FORBIDDEN:
         text = _TEXTS[KIND_SUDDEN][0]
     return {"kind": kind, "label": KIND_LABELS.get(kind, "忽然想说"), "text": text}

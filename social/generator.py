@@ -1110,9 +1110,20 @@ def _relationship_line(target: Dict[str, Any]) -> str:
     streak = int(target.get("no_reply_streak", 0) or 0)
     if streak >= 2:
         bits.append("最近几次主动都没被接住，这次会更克制")
+    # Core 短期关系情绪：只给语气与分寸，不重复长期阶段；没有该字段时行为不变。
+    _aff = str(target.get("_relation_affect") or "").strip().lower()
+    if _aff in ("avoidant", "hurt"):
+        bits.append("最近心里对TA有点疏离或不太舒服，说话会收着些，不责怪也不索要安慰")
+    elif _aff in ("warm", "close", "affectionate"):
+        bits.append("最近和TA相处得放松亲近，语气可以自然软一些")
+    elif _aff in ("relaxed", "lively"):
+        bits.append("最近和TA相处得比较轻松")
     if not bits:
         return ""
-    return "【内部状态参考·影响语气和内容选择，绝不要在消息里说出这些感受或抱怨】\n" + "；".join(bits) + "。"
+    return (
+        "【内部状态参考·影响语气和内容选择，不要报出数值或复述本条，可以自然表达当下感受】\n"
+        + "；".join(bits) + "。"
+    )
 
 
 def _relationship_growth_line(target: Dict[str, Any]) -> str:
