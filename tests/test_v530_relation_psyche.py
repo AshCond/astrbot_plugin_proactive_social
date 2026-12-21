@@ -246,5 +246,55 @@ class ConversationHistoryCleanupTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await SocialEngine._forget_simulated_trigger_message(eng, "umo", "x"))
 
 
+class DelayedHistoryCleanupTest(unittest.IsolatedAsyncioTestCase):
+    class _CM:
+        """模拟 AstrBot 4.30.x：after_message_sent 初始时历史还没落库。"""
+
+        def __init__(self):
+            self.history = [
+                {"role": "user", "content": "真实旧话"},
+                {"role": "assistant", "content": "真实旧回复"},
+            ]
+            self.reads = 0
+            self.updates = 0
+
+        async def get_curr_conversation_id(self, umo):
+            return "c1"
+
+        async def get_conversation(self, umo, cid):
+            self.reads += 1
+            if self.reads >= 2:
+                self.history = list(self.history) + [
+                    {"role": "user", "content": "模拟触发"},
+                    {"role": "assistant", "content": "她真正说出的回复"},
+                ]
+            return SimpleNamespace(history=json.dumps(self.history, ensure_ascii=False))
+
+        async def update_conversation(self, umo, cid, history=None):
+            self.history = history
+            self.updates += 1
+
+    async def test_history_arriving_after_hook_is_cleaned_on_retry(self):
+        cm = self._CM()
+        eng = object.__new__(SocialEngine)
+        eng.context = SimpleNamespace(conversation_manager=cm)
+        ok = await SocialEngine._forget_simulated_trigger_message_later(eng, "umo", "模拟触发")
+        self.assertTrue(ok)
+        self.assertGreaterEqual(cm.reads, 2)
+        self.assertEqual(cm.updates, 1)
+        self.assertEqual(
+            [m["content"] for m in cm.history],
+            ["真实旧话", "真实旧回复", "她真正说出的回复"],
+        )
+
+    async def test_empty_trigger_or_umo_returns_without_sleeping(self):
+        cm = self._CM()
+        eng = object.__new__(SocialEngine)
+        eng.context = SimpleNamespace(conversation_manager=cm)
+        self.assertFalse(await SocialEngine._forget_simulated_trigger_message_later(eng, "umo", "  "))
+        self.assertFalse(await SocialEngine._forget_simulated_trigger_message_later(eng, "", "模拟触发"))
+        self.assertEqual(cm.reads, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

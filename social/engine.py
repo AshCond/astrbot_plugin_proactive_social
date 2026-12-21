@@ -2784,6 +2784,30 @@ class SocialEngine:
             logger.debug(f"[proactive_social] 清理模拟触发消息失败（不影响出站记账）: {exc}")
             return False
 
+    async def _forget_simulated_trigger_message_later(
+        self, umo: str, trigger_text: str
+    ) -> bool:
+        """宿主的历史提交可能晚于 after_message_sent，后台短重试避免漏删。
+
+        AstrBot 4.30.x 的非流式路径会先在 MessageCompleted 把最终回复交给
+        RespondStage 发送，而会话历史由 session._finish_turn 另路提交；
+        出站钩子触发时历史未必已经落库。首次立刻试，之后按短间隔再试，
+        命中即停；只做清理，不影响已确认的出站记账。
+        """
+        if not str(trigger_text or "").strip() or not umo:
+            return False
+        for delay in (0.0, 0.1, 0.25, 0.5, 1.0, 2.0):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                if await self._forget_simulated_trigger_message(umo, trigger_text):
+                    return True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug(f"[proactive_social] 延后清理模拟触发消息失败: {exc}")
+        return False
+
     def _remember_open_closed(
         self, umo: str, uid: str, about: str, result: str = "", kind: str = "loop", *, bid: str = ""
     ) -> None:
@@ -11126,9 +11150,14 @@ class SocialEngine:
             except Exception:
                 pass
             try:
-                await self._forget_simulated_trigger_message(umo, trigger_text)
+                if str(trigger_text or "").strip() and umo:
+                    task = asyncio.create_task(
+                        self._forget_simulated_trigger_message_later(umo, trigger_text)
+                    )
+                    self._bg_tasks.add(task)
+                    task.add_done_callback(self._bg_tasks.discard)
             except Exception as exc:
-                logger.debug(f"[proactive_social] 清理模拟触发消息失败: {exc}")
+                logger.debug(f"[proactive_social] 排延后清理模拟触发消息失败: {exc}")
             self._m["sent_total"] = int(self._m.get("sent_total", 0)) + 1
             self._m["last_sent"] = now
             self._m["sim_sent_total"] = int(self._m.get("sim_sent_total", 0)) + 1
