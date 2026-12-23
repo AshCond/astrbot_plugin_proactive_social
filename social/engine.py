@@ -70,9 +70,11 @@ from .config import (
     SocialConfig,
 )
 from .core_bridge import CORE_SAID_MAX, CoreBridge
+from .core_role_route import is_persona_role
 from .input_state import InputStateNotifier, wait_reason as input_wait_reason
 from .sanitize import (
     has_stale_gap_mention,
+    is_simulated_trigger_text,
     is_unusable_reply,
     sanitize_her_prompt_text,
     sanitize_incoming,
@@ -158,6 +160,9 @@ from .timeintent import parse_deadline
 MIN_HEARTBEAT_SECONDS = 60      # 心跳间隔下限，防止有人把配置填成 0 变成忙循环
 FLUSH_INTERVAL_SECONDS = 30      # 状态刷盘间隔
 HOT_CHAT_THRESHOLD = 900         # 十五分钟内还在聊，不插话（900 秒；注释原来写成十分钟，差一半）
+# 所有主动通道共用的「正在聊」保护：只挡刚发生的对话（5 分钟内），避免聊天中途
+# 被塞进一条问候/注入；10 分钟后的正常跟进仍按各通道自己的冷却判断。
+ACTIVE_CHAT_GUARD_SECONDS = 300
 
 # 模拟主动触发的确认窗口：超过这个时间仍未收到真实出站确认，只标 timeout，
 # 不伪造 SENT、不退款重试（可能已排队，避免双发）。
@@ -3264,6 +3269,8 @@ class SocialEngine:
                 if not isinstance(row, dict):
                     continue
                 item = dict(row)
+                if is_simulated_trigger_text(item.get("text")):
+                    continue
                 if str(item.get("dir") or "").strip().lower() == "out":
                     raw = str(item.get("text") or "")
                     text = sanitize_her_prompt_text(raw)
@@ -3280,7 +3287,7 @@ class SocialEngine:
                 continue
             direction = "out" if item.get("dir") == "out" else "in"
             text = str(item.get("text", "") or "").strip()
-            if not text:
+            if not text or is_simulated_trigger_text(text):
                 continue
             if direction == "out":
                 text = sanitize_her_prompt_text(text)
@@ -3416,7 +3423,7 @@ class SocialEngine:
                 # 就是追加在 user 消息后面的，而 AstrBot 存的就是拼装后的那条）。
                 # 不在这里洗，它会直接进生成上下文。
                 text = sanitize_incoming(content)
-                if not text or text.startswith("/"):
+                if not text or text.startswith("/") or is_simulated_trigger_text(text):
                     continue
                 direction = "out" if role == "assistant" else "in"
                 if direction == "out":
@@ -6054,21 +6061,44 @@ class SocialEngine:
             return None
 
     def _core_persona(self, bid: str, uid: str = "") -> str:
+        persona = ""
         if uid:
-            return SocialEngine._record_persona(self, bid, uid)
-        state = getattr(self, "state", None)
-        iter_users = getattr(state, "iter_users", None)
-        if not callable(iter_users):
-            return ""
-        # No user specified: use an account-wide persona only when all active contacts agree.
-        # In a mixed account, only individual users may supply their confirmed persona.
-        instance = SocialEngine._account_platform(self, bid)
-        personas = set()
-        for _bid, _instance, other_uid, user in iter_users(bid=bid, platform=instance):
-            personas.add(SocialEngine._record_persona(self, bid, other_uid, user))
-            if len(personas) > 1:
-                return ""
-        return next(iter(personas), "")
+            persona = SocialEngine._record_persona(self, bid, uid)
+        else:
+            state = getattr(self, "state", None)
+            iter_users = getattr(state, "iter_users", None)
+            if callable(iter_users):
+                # No user specified: use an account-wide persona only when all active contacts agree.
+                # In a mixed account, only individual users may supply their confirmed persona.
+                instance = SocialEngine._account_platform(self, bid)
+                personas = set()
+                for _bid, _instance, other_uid, user in iter_users(bid=bid, platform=instance):
+                    personas.add(SocialEngine._record_persona(self, bid, other_uid, user))
+                    if len(personas) > 1:
+                        personas = set()
+                        break
+                if personas:
+                    persona = next(iter(personas), "")
+        if persona:
+            return persona
+        # Core v6 的 persona_role_aliases 是它自己记录的「账号 → 当前人格」映射。
+        # AstrBot 会话没显式绑人格时，记录里的 __persona_id 为空；只认唯一人格别名，
+        # 多个候选保持空，绝不猜。没有这份映射时行为与旧版一致。
+        try:
+            root = SocialEngine._read_core_root(self)
+            aliases = root.get("persona_role_aliases") if isinstance(root, dict) else None
+            raw = aliases.get(str(bid)) if isinstance(aliases, dict) else None
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                vals = {str(x) for x in raw if isinstance(x, str) and is_persona_role(x)}
+            elif isinstance(raw, str) and is_persona_role(raw):
+                vals = {raw}
+            else:
+                vals = set()
+            if len(vals) == 1:
+                return next(iter(vals))
+        except Exception:
+            pass
+        return ""
 
     def _core_route(self, bid: str, uid: str = ""):
         get_facade = getattr(self, "_core_facade", None)
@@ -10278,6 +10308,13 @@ class SocialEngine:
         budget: Dict[str, int] = {
             bid: max(1, self.cfg.max_sends_per_round) for bid in bots
         }
+        # v5.4.0：max_sends_per_round 是「整轮所有角色合计」的上限，不再每个角色各算一份。
+        # 以前 3 个角色各 4 条，一轮心跳能同时给 12 个不同的人各发一条；用户看到的
+        # 就是一次注入/一轮给一群人发消息。全局配额与全局尝试次数都在锁内原子扣减。
+        _round_cap = max(1, int(self.cfg.max_sends_per_round))
+        global_budget = {"left": _round_cap}
+        global_attempts = {"left": max(2, _round_cap * ATTEMPT_PER_SEND)}
+        global_lock = asyncio.Lock()
         # The same user is normally served once per round; anchor sends use a separate count.
         # Count-based tracking keeps different candidate types on one shared budget.
         served: Dict[Tuple[str, str, str], int] = {}
@@ -10357,6 +10394,8 @@ class SocialEngine:
             once = int(job.get("once", 1) or 1)
             if budget.get(bid, 0) <= 0:
                 return False
+            if global_budget["left"] <= 0 or global_attempts["left"] <= 0:
+                return False
             if infra_down["on"] or providers_exhausted():
                 return False
             # 尝试配额：只花在「还有机会发出去」的候选上。见 ATTEMPT_PER_SEND。
@@ -10380,6 +10419,11 @@ class SocialEngine:
                         or SocialEngine._record_persona(self, bid, uid, u) != job["persona_id"]
                         or SocialEngine._route_reason(self, bid, uid, u)[0]):
                     return False
+                async with global_lock:
+                    if global_budget["left"] <= 0 or global_attempts["left"] <= 0:
+                        return False
+                    global_budget["left"] -= 1
+                    global_attempts["left"] -= 1
                 # 检查与占用之间不能有 await，否则并发进来的同角色 job 会挤进这个窗口。
                 served[slot] = served.get(slot, 0) + 1
                 budget[bid] -= 1
@@ -10409,6 +10453,9 @@ class SocialEngine:
                     # 而异常说明根本没走完发送流程；不还的话，一次 provider 抖动就会
                     # 把这一轮剩下的候选全挡在「尝试配额用尽」之外，且没人补回来。
                     attempt_left[bid] = attempt_left.get(bid, 0) + 1
+                async with global_lock:
+                    global_budget["left"] += 1
+                    global_attempts["left"] += 1
                 raise
             round_stats["attempts"] += 1
             if not sent:
@@ -10420,6 +10467,8 @@ class SocialEngine:
                     # 发送失败/被否决同样算试过。P3-12 只在异常分支退（那才是没走完
                     # 流程）；这里也退的话 `max_sends_per_round` 的尝试上限就形同虚设
                     # （tests/test_v12742_round_and_quotes.py 的 AttemptGate 钉的就是它）。
+                async with global_lock:
+                    global_budget["left"] += 1
                 if self._is_infra_note(result):
                     round_stats["infra"] += 1
                     # 同一 provider 的下一个请求只会得到同样的结果：立起共享标志，
@@ -11031,6 +11080,22 @@ class SocialEngine:
             if str(pending.get("send") or "") != "confirmed":
                 pending["send"] = "unknown"
             marked += 1
+            # 超时也把假用户消息从 AstrBot 会话历史里撤掉：它留在历史里会被后续
+            # 主模型当成用户真说过的话，污染上下文。
+            _umo = str(pending.get("umo") or user.get("umo") or "")
+            _txt = str(pending.get("message_text") or "").strip()
+            if _umo and _txt:
+                try:
+                    _loop = asyncio.get_running_loop()
+                    _task = _loop.create_task(
+                        self._forget_simulated_trigger_message_later(_umo, _txt)
+                    )
+                    _bg = getattr(self, "_bg_tasks", None)
+                    if isinstance(_bg, set):
+                        _bg.add(_task)
+                        _task.add_done_callback(_bg.discard)
+                except Exception:
+                    pass
             try:
                 self.state.mark_dirty()
             except Exception:

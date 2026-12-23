@@ -1222,7 +1222,10 @@ class SocialConfig:
     group_interject_others: bool = True
     # v4.4.0：主动消息走「模拟用户消息」——插件只保留触发机制，角色台词交给主模型
     # 走正常回复链路。宿主不支持事件注入时自动退回旧生成路径。
-    simulated_message_enabled: bool = True
+    # v5.4.0：默认关闭。模拟注入会把带内部标记的处境当成用户消息塞进主链路，
+    # 触发主模型连同其它插件注入一起重跑，且旧消息可能残留进上下文；默认改用
+    # 插件自己的定向生成，需要时再显式打开。
+    simulated_message_enabled: bool = False
     # v4.4.0：群聊读空气/插话走 AngelHeart 式事件唤醒；旧的生成式心流让路。
     group_air_enabled: bool = True
     group_air_gap_seconds: int = 60
@@ -1894,7 +1897,7 @@ class SocialConfig:
             local_materials_enabled=gb("local_materials_enabled", True),
             group_mention_member=gb("group_mention_member", False),
             group_interject_others=gb("group_interject_others", True),
-            simulated_message_enabled=gb("simulated_message_enabled", True),
+            simulated_message_enabled=gb("simulated_message_enabled", False),
             group_air_enabled=gb("group_air_enabled", True),
             group_air_gap_seconds=max(0, min(3600, gi("group_air_gap_seconds", 60))),
             group_stale_days=max(

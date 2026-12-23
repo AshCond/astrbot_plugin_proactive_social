@@ -154,11 +154,13 @@ class PromptWordingTest(unittest.TestCase):
 
     def test_allows_her_own_small_events(self):
         src = self._src()
-        self.assertIn("你自己生活里的一件小事", src)
+        self.assertIn("你此刻真实在做或接下来要做的事", src)
 
-    def test_keeps_the_empty_question_ban(self):
+    def test_allows_concrete_questions_about_the_user(self):
         src = self._src()
-        self.assertIn("不要问在吗、在干嘛、最近怎么样这类空问题", src)
+        self.assertNotIn("不要问在吗、在干嘛、最近怎么样这类空问题", src)
+        self.assertIn("自然问一句对方现在在做什么", src)
+        self.assertIn("主动开口要有一件具体的事", src)
 
 
 if __name__ == "__main__":

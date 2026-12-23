@@ -222,9 +222,9 @@
     },
     "simulated_message_enabled": {
         "type": "bool",
-        "default": true,
+        "default": false,
         "description": "主动消息改由模型读模拟用户上下文后正常回复",
-        "hint": "开：插件只决定何时触发，把处境写成模拟用户消息注入正常回复链路，角色由主模型带着人格与 Humanoid 注入自己说话。关或宿主不支持注入时退回旧生成路径。",
+        "hint": "默认关：插件用自己的主动生成提示词直接写一条消息，不向主对话注入假用户消息。开：插件只决定何时触发，把处境写成模拟用户消息注入正常回复链路，角色由主模型带着人格与 Humanoid 注入自己说话；旧消息清理失败时可能残留进上下文。",
         "condition": {
             "allow_private_chat": true
         }

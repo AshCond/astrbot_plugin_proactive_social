@@ -360,6 +360,22 @@ class CoreBridge:
             canonical_schema = False
         aliases = root.get("persona_role_aliases")
         index = root.get("persona_core_roles")
+        # Core v6 把「这个机器人账号当前在用哪个人格」明确记在 persona_role_aliases。
+        # AstrBot 会话没显式绑人格时（默认人格/平台路由很常见），主动消息仍按这份
+        # 已确认的映射读 Core；只有唯一人格别名才算确认，多个候选绝不猜。
+        if not str(persona_id or "").strip() and isinstance(aliases, dict):
+            _raw_alias = aliases.get(str(bot_id))
+            if isinstance(_raw_alias, (list, tuple, set, frozenset)):
+                _persona_aliases = {
+                    str(item) for item in _raw_alias
+                    if isinstance(item, str) and is_persona_role(item)
+                }
+            elif isinstance(_raw_alias, str) and is_persona_role(_raw_alias):
+                _persona_aliases = {_raw_alias}
+            else:
+                _persona_aliases = set()
+            if len(_persona_aliases) == 1:
+                persona_id = next(iter(_persona_aliases))
         # v6 可能只有遗留桶；不因 roles 空/没有 canonical 桶就回退到 BOT 键。
         # 未带版本的快照也不能把已记录为别名的 BOT 键或已迁移的旧桶当现行角色。
         allow_legacy_bid = (

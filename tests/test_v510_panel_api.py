@@ -139,7 +139,7 @@ class PanelApiTest(unittest.TestCase):
         data = out["data"]
         for key in ("version", "running", "enabled", "accounts", "bots", "counts", "snooze", "status_text"):
             self.assertIn(key, data)
-        self.assertEqual(data["version"], "5.3.1")
+        self.assertEqual(data["version"], "5.4.0")
         self.assertIsInstance(data["bots"], list)
 
     def test_why_and_log(self):
@@ -295,7 +295,7 @@ class PanelUpgradeTest(unittest.TestCase):
 
     def test_version_and_metadata(self):
         meta = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
-        self.assertIn('version: "5.3.1"', meta)
+        self.assertIn('version: "5.4.0"', meta)
         self.assertIn("    version: 2", meta)
         changelog = (PLUGIN_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, r"(?m)^## v5\.2\.1\b")
@@ -307,7 +307,7 @@ class PanelUpgradeTest(unittest.TestCase):
         out = asyncio.run(self.api.h_integrations())
         self.assertEqual(out["status"], "ok")
         data = out["data"]
-        self.assertEqual(data["version"], "5.3.1")
+        self.assertEqual(data["version"], "5.4.0")
         self.assertIn("facade", data)
         self.assertIsInstance(data["facade"], dict)
         self.assertIn("connected", data["facade"])

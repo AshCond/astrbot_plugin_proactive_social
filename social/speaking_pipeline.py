@@ -14,6 +14,7 @@ from astrbot.api import logger
 from . import mind_integration, open_items, simulated_message, thoughts
 from .sanitize import sanitize_prompt_target
 from .engine import (
+    ACTIVE_CHAT_GUARD_SECONDS,
     AFFECTION_FAMILIAR_WEIGHT,
     AFFECTION_INTEREST_WEIGHT,
     COLD_SILENCE_SENT,
@@ -108,6 +109,12 @@ async def _speak_simulated(
     code, text = SocialEngine._private_proactive_gate(self, now, bid=bid, uid=uid, u=u)
     if text:
         return _gate_blocked(self, code or "private_gap", text)
+    try:
+        _seen_at = _num(u.get("last_seen", 0) or 0)
+    except Exception:
+        _seen_at = 0.0
+    if _seen_at > 0 and now - _seen_at < ACTIVE_CHAT_GUARD_SECONDS:
+        return _gate_blocked(self, "hot_chat", "刚聊上，不插话")
     try:
         recent = self.state.recent_proactive(bid, uid, now)
     except Exception as exc:
@@ -357,7 +364,7 @@ async def _speak_inner(
     self._intent_ctx = {"bid": bid, "uid": uid, "umo": umo, "intent": "", "category": "", "score": None}
     # v4.4.0：AstrBot 能注入事件时，主动消息改由主模型读模拟用户上下文后走正常回复链路，
     # 插件只保留触发机制。老宿主/离线测试环境没有这个 API，仍退回旧生成路径。
-    _sim_mode = bool(getattr(self.cfg, "simulated_message_enabled", True)) and simulated_message.can_deliver(
+    _sim_mode = bool(getattr(self.cfg, "simulated_message_enabled", False)) and simulated_message.can_deliver(
         getattr(self, "context", None), umo
     )
     route_code, route_text = SocialEngine._route_reason(self, bid, uid, u)
@@ -372,7 +379,7 @@ async def _speak_inner(
         _base_user = u
     peer_revision = private_turn.peer_revision(_base_user)
     persona_at_start = SocialEngine._record_persona(self, bid, uid, _base_user)
-    if allow_veto and not _sim_mode and private_turn.awaiting_reply(_base_user, now):
+    if allow_veto and private_turn.awaiting_reply(_base_user, now):
         return _gate_blocked(
             self, "awaiting_reply",
             "上一条主动消息仍在等待对方回复，收到真实新消息前不再自动联系",
@@ -454,6 +461,16 @@ async def _speak_inner(
             self, _private_gap_code, _private_gap_text, uid=uid, bid=bid
         )
 
+    # 对方刚还在说话（15 分钟内）：任何主动开口都先等一等，包括问候、接话、
+    # 模拟触发。以前这条只写在 gate_reason 里，模拟路径根本不经过它，
+    # 线上就出现了聊天中途被塞进一条早安。
+    try:
+        _seen_at = _num(u.get("last_seen", 0) or 0)
+    except Exception:
+        _seen_at = 0.0
+    if _seen_at > 0 and now - _seen_at < ACTIVE_CHAT_GUARD_SECONDS:
+        return _gate_blocked(self, "hot_chat", "刚聊上，不插话")
+
     # **兄弟 bot 的第二道闸**（v1.28.16）。
     #
     # 私聊观察不再把同进程的兄弟 bot 整个挡在门外（见 `observe`），它们现在也
@@ -507,7 +524,7 @@ async def _speak_inner(
     # P2-12：on 模式只走门面，这里不再读 state.json（`_read_core_root` 统一收口）。
     core_root = SocialEngine._read_core_root(self)
     _tier, _aff, _warmth = self._tier_of(bid, uid, u, core_root, self._time())
-    if not _sim_mode and self._quiesced(u):
+    if self._quiesced(u):
         return _gate_blocked(self, "given_up", "已经决定不再主动找 TA 了（等 TA 先开口）")
 
     # 真回避：对方连着几天没开口、她这期间还在主动发 → **全面**停发，等对方先开口。
@@ -518,7 +535,7 @@ async def _speak_inner(
     # 一条问候）。每一条主动消息都要经过这里，所以闸落在这儿，对所有 category 生效，
     # 包括 greet / cue / closer。
     _avoid = SocialEngine._avoidance_note(self, u, now)
-    if not _sim_mode and _avoid and not _sc:
+    if _avoid and not _sc:
         return _gate_blocked(self, "peer_silent_avoid", _avoid)
 
     # 上一条主动消息还悬着（发出去了、还没回）：别追着说。
@@ -542,7 +559,7 @@ async def _speak_inner(
     waiting_for_peer = private_turn.unanswered(u)
     # 接续类消息必须有新的对方来话；拿旧话题当「刚才那句」接着说就是答非所问。
     # 到点 cue 不算接续（它有明确的新事件由头），不受这道限制。
-    if (not _sim_mode and waiting_for_peer and category in private_turn.THREADS
+    if (waiting_for_peer and category in private_turn.THREADS
             and not has_cue):
         return _gate_blocked(self, "awaiting_user", "对方没有新来话，不接上一段对话")
     if not (is_greet or has_cue):
@@ -567,13 +584,13 @@ async def _speak_inner(
         except (TypeError, ValueError):
             silent_sent = 0
         # 特别关心可以放宽间隔，但不能把「一直不回」变成「可以继续自说自话」。
-        if not _sim_mode and silent_sent >= COLD_SILENCE_SENT:
+        if silent_sent >= COLD_SILENCE_SENT:
             return _gate_blocked(self, 
                 "pending_unanswered",
                 f"TA 一直没回、她已经主动发了 {silent_sent} 条，先等 TA 开口",
                 silent_sent=silent_sent,
             )
-        if not _sim_mode and str(u.get("pending_result", "") or "") == "waiting" and (
+        if str(u.get("pending_result", "") or "") == "waiting" and (
             waiting_for_peer or not private_turn.last_proactive(u)
         ):
             return _gate_blocked(self, 
@@ -586,7 +603,7 @@ async def _speak_inner(
         gap_left = self._gap_left(u, _tier, self._time(), special_care=_sc)
     except TypeError:
         gap_left = self._gap_left(u, _tier, self._time())
-    if not _sim_mode and gap_left > 0 and not (self._urge_is_eager(u) or has_cue):
+    if gap_left > 0 and not (self._urge_is_eager(u) or has_cue):
         return _gate_blocked(self, 
             "cooldown",
             f"离上一条才过 {int(gap_left / 60)} 分钟，这次先不开口",
@@ -595,7 +612,7 @@ async def _speak_inner(
     # v2.2.6：上面那条冷却会被「到点由头 / 很想说」整条豁免，实测同一人
     # 7 秒内收到两条。这里补一道**不豁免**的硬下限：刚发过就得等，不管什么由头。
     _hard_left = SocialEngine._hard_gap_left(self, u, self._time())
-    if not _sim_mode and _hard_left > 0:
+    if _hard_left > 0:
         return _gate_blocked(self, 
             "proactive_min_gap",
             f"离上一条才过 {int(_hard_left / 60)} 分钟（最短间隔），这次先不开口",

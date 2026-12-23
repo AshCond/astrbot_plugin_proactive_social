@@ -1,4 +1,4 @@
-﻿# 更新日志
+# 更新日志
 
 > 各位朋友如果在使用中觉得各方面有问题，可以直接在仓库提问——有反馈才能有提升~
 
@@ -12,6 +12,16 @@
 - 不写与本次更新无关的文字：不写版本对齐/同步发版说明、过程复盘或「本次整理 / 清理」等元信息。
 - README 与 metadata.yaml 不写版本号；功能项不超过 20 字。只改与本次变更直接相关的文档段落。
 -->
+
+## v5.4.0 — 主动消息改回定向生成并收紧群发与防打扰（2026-12-23）
+
+- **用户可观察**：生活插件里设置的称呼、日程和关系现在能进入主动消息；会话没有显式绑人格时，插件会使用 Core 自己记录的唯一「账号→人格」映射，多个候选不猜。主动消息默认不再往主对话注入假用户消息，改由插件自己的主动提示词直接写一条；对方 5 分钟内还在说话、上一条没回、连续不回、处于回避期或冷却期时都不会发；一轮心跳所有角色合计最多发 `max_sends_per_round` 条，不再每个角色各发一批。消息要求优先报备此刻真实在做/接下来要做的事，或自然问对方现在在做什么，不再禁止问「在干嘛」。
+- **改动**：`social/core_bridge.py` 与 `social/engine.py` 在显式人格为空时读取 `persona_role_aliases` 的唯一人格别名；`social/config.py` 与 `_conf_schema.json` 把 `simulated_message_enabled` 默认改为 `false`；`social/speaking_pipeline.py` 让模拟路径同样经过等待回复、冷落、回避、冷却等闸门，并增加 5 分钟「刚聊上」保护；`social/engine.py` 在 `try_once` 增加整轮全局发送与尝试配额；`social/generator.py` 与 `social/thoughts.py` 调整开口要求；`social/sanitize.py` 新增模拟触发文本识别，`engine.py`、`generator.py`、`thoughts.py` 在读会话历史/生成上下文时过滤，超时触发也会安排清理；`social/thoughts.py` 删除无证据时的「普通的惦记」兜底。
+- **原因**：AstrBot 会话常不显式绑人格，旧逻辑因此拒绝读 Core，主动消息拿不到生活插件里设的称呼；模拟注入把带内部标记的文本当用户消息塞进主链路，旧消息清理失败后残留成「对方最近说的话」，且模拟路径绕过了多条防打扰闸门；`max_sends_per_round` 按角色计算，3 个角色一轮能同时找 12 个不同的人。
+- **理由**：Core 的 `persona_role_aliases` 是它自己记录的唯一身份映射，唯一时才采用，避免跨人格串数据；关掉模拟注入后，主动消息由专用提示词生成，不再触发主链路和别家插件的注入；所有通道共用同一组防打扰闸门，正在聊、等待回复、回避期都不能靠模拟模式绕开；全局配额把「一轮多人」收成「一轮合计」。
+- **边界**：默认关闭模拟注入后，需要在面板重新打开才能回到主模型走正常回复链路的方式；Core 别名有多个候选或 `use_core_facade=on` 时不使用 JSON 别名；`max_sends_per_round` 仍是每轮上限，`hourly_sends_cap` 仍按角色计算；没有真实证据时不再生成「普通的惦记」；旧配置里的 `simulated_message_enabled` 值保留，不自动迁移。
+- **版本**：5.3.1 → 5.4.0。
+- **测试**：完整 `pytest tests -q` —— **RAN 4031 / PASS 4031 / FAIL 0 / ERR 0（66.31 秒）**；新增 `tests/test_v540_fixes.py` 4 条覆盖整轮全局上限、模拟触发文本过滤和「刚聊上」拦截；同步 `tests/test_v300_core_route.py`、`test_v218_prompt.py`、`test_v437_fixes.py`、`test_v213_gate_reasons.py`、`test_v5_contract_fixes.py`、`test_v510_panel_api.py` 的版本/默认值/措辞断言。
 
 ## v5.3.1 — 模拟触发历史清理兼容延迟落库（2026-12-21）
 

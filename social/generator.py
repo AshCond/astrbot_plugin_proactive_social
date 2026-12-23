@@ -52,6 +52,7 @@ from .verify import (
 
 from .sanitize import (
     has_stale_gap_mention,
+    is_simulated_trigger_text,
     is_unusable_reply,
     sanitize_her_prompt_text,
 )
@@ -760,10 +761,10 @@ _MODE_NOTES = {
     "loop": "An unresolved remembered topic may be mentioned only when naturally relevant; do not press.",
     "closer": "A missing reply creates no obligation; do not pressure the recipient.",
     "continue": "Recent conversation can provide context, but a pause does not require continuation.",
-    "greet_morning": "Time of day alone does not require a greeting.",
-    "greet_night": "Time of day alone does not require a greeting or a reply.",
+    "greet_morning": "A morning greeting must carry one concrete thing you are doing now, or a natural question about the user's day; do not send a bare template.",
+    "greet_night": "A night greeting may mention one concrete thing from your day or ask how the user is doing; do not demand a reply.",
     "promise": "Mention a completed promise only when reliable evidence supports it.",
-    "greet_midday": "Time of day alone does not require a message.",
+    "greet_midday": "A midday message must carry one concrete thing you are doing now or a natural question about the user; do not send a bare template.",
     "holiday": "Mention a holiday only when naturally relevant; avoid template greetings.",
 }
 
@@ -830,9 +831,9 @@ _DECIDE_NOTES = {
     "presence": "A pause in conversation does not require a follow-up.",
     "continue": "Recent conversation can provide context, but a pause does not require continuation.",
     "loop": "Mention an unresolved remembered topic only when naturally relevant; do not press.",
-    "greet_morning": "Time of day alone does not require a greeting.",
+    "greet_morning": "A greeting needs one concrete current activity or a natural question about the user's day.",
     "greet_night": "Do not imply that the recipient must reply.",
-    "greet_midday": "Time of day alone does not require a message.",
+    "greet_midday": "A message needs one concrete current activity or a natural question about the user.",
     "promise": "Mention completed promises only when reliable evidence supports them.",
 }
 
@@ -1751,6 +1752,8 @@ def _dialogue_lines(rows: Any, limit: int, chars: int, *, own: str, peer: str) -
         if not label:
             continue
         raw_text = str(row.get("text") or "")
+        if is_simulated_trigger_text(raw_text):
+            continue
         if direction == "out":
             # 她自己的旧话是「时间被冻住」的复读源；进任何生成提示前先中和。
             raw_text = sanitize_her_prompt_text(raw_text)
@@ -3574,8 +3577,7 @@ class MessageGenerator:
                     "发送与否由你独立判断；不想说或没有自然相关内容，就答 NO，并简要说明原因。",
                     "不要从沉默、经过的时间、好感分数、关系级别或未回复推断对方的意图或义务。",
                     "自然相关时，可以接续对话、问一个有上下文的问题或分享有依据的事实。",
-                    "主动开口不要问在吗、在干嘛、最近怎么样这类空问题。",
-                    "具体内容可以是你自己生活里的一件小事、TA 提过而没下文的、或者对话里出现过的；"
+                    "具体内容可以是你此刻真实在做或接下来要做的事、TA 提过而没下文的、或者对话里出现过的；"
                     "一件都没有才答 NO。",
                     "天气只在近期对方明确提到天气时才可续聊，不要拿天气作通用开场。",
                     "",
@@ -3663,6 +3665,12 @@ class MessageGenerator:
                 "时间口径：历史消息或旧证据里出现过的具体时长（几小时、几个钟头等）"
                 "可能已经过期，不要复述；本轮背景没有明确给出当前间隔时，"
                 "不要报具体时长数字。",
+                "",
+                "内容要求：主动开口要有一件具体的事。优先从上面真实的日程/状态里取一件你此刻"
+                "正在做、或接下来要做的事，顺口报备给对方；或者自然问一句对方现在在做什么、"
+                "方不方便聊。不要只发「早安/晚安/新的一天开始啦/慢慢来不着急/想你」这类没有"
+                "具体内容的空话。问对方时带上你自己的近况或具体缘由，不要只丢「在吗/在干嘛」；"
+                "可以自然提问，但不要连续追问，也不要要求对方必须回复。",
             ])
 
             if is_closer:

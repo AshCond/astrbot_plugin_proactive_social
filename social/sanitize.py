@@ -225,6 +225,18 @@ _TAG_BLOCKS = (
 # 清洗后残留的连续空行压成一行
 _BLANK_RUN = re.compile(r"\n{3,}")
 
+# 主动社交插件自己注入的「模拟用户消息」标记。这类文本不是对方说的话，
+# 不能作为对话证据或上下文再次喂给模型（否则旧处境会被当成新来话层层嵌套）。
+_SIMULATED_TRIGGER_MARKERS = (
+    "【角色自己的起念背景",
+    "【起念依据｜内部背景",
+)
+
+
+def is_simulated_trigger_text(text: Any) -> bool:
+    raw = str(text or "")
+    return any(marker in raw for marker in _SIMULATED_TRIGGER_MARKERS)
+
 
 def sanitize_incoming(text: Any) -> str:
     """把一条「用户发来的消息」洗成真正的用户正文。

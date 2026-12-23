@@ -23,6 +23,7 @@ from astrbot.api import logger
 
 from .sanitize import (
     has_stale_gap_mention,
+    is_simulated_trigger_text,
     is_unusable_reply,
     neutralize_stale_gap_mentions,
     sanitize_her_prompt_text,
@@ -126,7 +127,7 @@ def _conversation_rows(u_copy: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         text = _clean(item.get("text") or item.get("content") or "", 300)
-        if not text:
+        if not text or is_simulated_trigger_text(text):
             continue
         direction = (
             "out" if str(item.get("dir") or item.get("role") or "") in ("out", "assistant", "bot")
@@ -325,17 +326,8 @@ def build_thought(
     except Exception:
         pass
 
-    # 没有真实证据时，只留「隔了一阵想起对方」这一句普通念头，不编事实。
-    if not candidates:
-        add_candidate(
-            "普通的惦记",
-            "隔了一阵没聊，想起" + target_name + "了",
-            "隔了一阵没聊",
-            "conversation",
-            0.5,
-            "fallback:missing",
-        )
-
+    # 没有真实证据就不硬找话：旧的「隔了一阵想起对方」兜底会让每个没素材的人
+    # 都成为候选，线上表现为高频率的「想你/在吗」式空消息。由头必须来自真实证据。
     used = _recent_thought_keys(u, now)
     fresh = [c for c in candidates if c["key"] not in used]
     if not fresh:
@@ -453,7 +445,9 @@ def compose_simulated_message(
         "请以" + (her or "你自己") + "平时的样子，结合此刻状态和最近对话，"
         "自然地对" + target + "开口。起念依据只是背景，可以自然转述、联想、只提其中一部分；"
         "不要复述摘要、证据或来源，不要解释这条上下文，不要提「模拟」两个字。"
-        "不要为了变化编造新经历，也不要要求对方回复。"
+        "优先结合你此刻真实的日程/状态，说一件你正在做或接下来要做的事（报备），"
+        "或自然问一句对方现在在做什么、方不方便聊；不要只发空泛问候。"
+        "不要为了变化编造新经历；可以自然提问，但不要连续追问，也不要要求对方必须回复。"
     )
     return "\n".join(lines)
 

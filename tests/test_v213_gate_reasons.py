@@ -416,7 +416,7 @@ class ClosingGuardWiringTest(unittest.TestCase):
         eng = _engine(closing_guard_enabled=True)
         _wire_full_send(eng)
         u = _u(
-            last_seen=NOW - 60.0,
+            last_seen=NOW - 600.0,  # 不触发「刚聊上」保护，单独验证收尾守卫
             conversation=[
                 {"dir": "in", "text": "那我先睡了", "ts": NOW - 360.0},
                 {"dir": "out", "text": "晚安啦，做个好梦", "ts": NOW - 300.0},

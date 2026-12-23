@@ -408,6 +408,7 @@ class SimulatedRouteIntegrationTest(unittest.TestCase):
             data_dir=tmp,
             time_source=lambda: self.NOW,
         )
+        eng.cfg.simulated_message_enabled = True  # 本类专门验证模拟注入路线
         eng.cfg.quiet_start = 0
         eng.cfg.quiet_end = 0
         eng.cfg.quiet_clock = "local"

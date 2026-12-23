@@ -285,8 +285,8 @@ class ComposeVoiceTest(unittest.TestCase):
 
     def test_greeting_notes_do_not_create_obligations(self):
         expected = {
-            "greet_morning": "Time of day alone does not require a greeting.",
-            "greet_night": "Time of day alone does not require a greeting or a reply.",
+            "greet_morning": "A morning greeting must carry one concrete thing you are doing now, or a natural question about the user's day; do not send a bare template.",
+            "greet_night": "A night greeting may mention one concrete thing from your day or ask how the user is doing; do not demand a reply.",
         }
         for key, note in expected.items():
             with self.subTest(key=key):

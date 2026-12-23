@@ -181,16 +181,27 @@ class TestJsonRoleRoute(unittest.TestCase):
         self.assertEqual((view["energy"], view["nickname"]), (51, ""))
         self.assertEqual(CoreBridge.role_users(root, _ROLE_A), {})
 
-    def test_modern_json_never_follows_alias_or_arbitrary_role(self):
-        for aliases in ([_ROLE_B], [_ROLE_A, _ROLE_B]):
-            with self.subTest(aliases=aliases):
-                root = {
-                    "roles": {_BID: _role(11, "历史称呼"), _ROLE_B: _role(72, "另一个人格")},
-                    "persona_role_aliases": {_BID: aliases},
-                }
-                self.assertIsNone(self.bridge.bot_self_state(_BID, root))
-                self.assertIsNone(self.bridge.load_snapshot(_BID, _UID, root, persona_id=_PERSONA_A))
-        self.assertEqual(self.warn.call_count, 2)  # 每种路由失败只警告一次。
+    def test_modern_json_follows_only_unique_alias_not_multiple(self):
+        # v5.4.0：Core 自己记录的「账号 → 当前人格」唯一映射用于补全会话未显式
+        # 绑人格时的身份；多个候选绝不猜，显式人格始终优先。
+        unique = {
+            "roles": {_BID: _role(11, "历史称呼"), _ROLE_B: _role(72, "另一个人格")},
+            "persona_role_aliases": {_BID: [_ROLE_B]},
+        }
+        self.assertEqual(self.bridge.bot_self_state(_BID, unique)["energy"], 72)
+        self.assertIsNone(self.bridge.load_snapshot(_BID, _UID, unique, persona_id=_PERSONA_A))
+        multi = {
+            "roles": {
+                _BID: _role(11, "历史称呼"),
+                _ROLE_A: _role(51, "甲"),
+                _ROLE_B: _role(72, "另一个人格"),
+            },
+            "persona_role_aliases": {_BID: [_ROLE_A, _ROLE_B]},
+        }
+        self.assertIsNone(self.bridge.bot_self_state(_BID, multi))
+        # 显式人格仍然优先：多个别名不会影响 persona_id 明确的查询。
+        explicit = self.bridge.load_snapshot(_BID, _UID, multi, persona_id=_PERSONA_A)
+        self.assertEqual((explicit["energy"], explicit["nickname"]), (51, "甲"))
 
     def test_modern_json_markers_block_legacy_even_without_canonical_role(self):
         for marker in (
