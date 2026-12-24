@@ -172,6 +172,33 @@ class SignalsWriter:
                                ("open_items", [])):
                 if self._payload.get(key) != empty:
                     self._payload[key] = empty
+        elif self._roles <= 1 and was > 1:
+            # Role count dropped: never leave a removed role's top-level
+            # snapshot visible to the surviving single role.
+            slots = self._payload.get("by_bid")
+            active = [
+                slot for slot in (slots.values() if isinstance(slots, dict) else ())
+                if isinstance(slot, dict) and (
+                    slot.get("last_proactive_at") or slot.get("last_proactive_text")
+                    or slot.get("open_items") or slot.get("ignored_streak")
+                )
+            ]
+            if self._roles == 1 and len(active) == 1:
+                only = active[0]
+                self._payload["last_proactive_at"] = only.get("last_proactive_at", 0.0)
+                self._payload["last_target_uid"] = only.get("last_target_uid", "")
+                self._payload["last_proactive_text"] = only.get("last_proactive_text", "")
+                self._payload["last_proactive_generated"] = bool(only.get("last_proactive_generated", False))
+                self._payload["ignored_streak"] = only.get("ignored_streak", 0)
+                self._payload["open_items"] = list(only.get("open_items") or [])
+            else:
+                for key, empty in (("last_proactive_at", 0.0),
+                                   ("last_target_uid", ""),
+                                   ("last_proactive_text", ""),
+                                   ("last_proactive_generated", False),
+                                   ("ignored_streak", 0),
+                                   ("open_items", [])):
+                    self._payload[key] = empty
         self._dirty = True
 
     def note_proactive(self, target_uid: str, at: float | None = None,

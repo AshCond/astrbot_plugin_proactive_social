@@ -340,6 +340,20 @@ def existing_pairs(state: SocialState) -> set:
     bid，两个平台的人在同一个 bid 下依然同名冲突。平台从用户自己的 `umo` 解出。
     """
     out = set()
+    # Prefer the state view: it resolves platform buckets, persona bindings and
+    # shared persona records; raw bot["users"] only sees the legacy flat table.
+    iter_users = getattr(state, "iter_users", None)
+    if callable(iter_users):
+        try:
+            for bid, platform, uid, u in iter_users():
+                umo = str((u or {}).get("umo") or "") if isinstance(u, dict) else ""
+                out.add((
+                    str(bid),
+                    str(parse_umo(umo)[0] or platform or ""),
+                    str(uid),
+                ))
+        except Exception:
+            pass
     for bid, bot in (state.data.get("bots", {}) or {}).items():
         if not isinstance(bot, dict):
             continue

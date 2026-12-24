@@ -322,13 +322,13 @@ class SpeakInnerWiringTest(unittest.TestCase):
         self.assertIn("_silence_checkin_text", self.src)
         self.assertLess(
             self.src.index("_silence_checkin_text"),
-            self.src.index("if parts is None and allow_veto:"),
+            self.src.index('if parts is None and allow_veto and bool(getattr(self.cfg, "llm_gate", False)):'),
             "沉默回访被排到模型闸门后面了：模型一否决，这句话就永远发不出去",
         )
 
     def test_checkin_does_not_ask_the_model(self):
         start = self.src.index("_silence_checkin_text")
-        end = self.src.index("if parts is None and allow_veto:")
+        end = self.src.index('if parts is None and allow_veto and bool(getattr(self.cfg, "llm_gate", False)):')
         block = self.src[start:end]
         self.assertIn("parts = [_checkin]", block)
         # 只认「真的调用」，不认注释里的名字：这一段前后都有解释性注释会提到
@@ -338,7 +338,7 @@ class SpeakInnerWiringTest(unittest.TestCase):
 
     def test_checkin_stamps_the_window(self):
         start = self.src.index("_silence_checkin_text")
-        end = self.src.index("if parts is None and allow_veto:")
+        end = self.src.index('if parts is None and allow_veto and bool(getattr(self.cfg, "llm_gate", False)):')
         self.assertIn("silence_checkin_at", self.src[start:end])
 
 

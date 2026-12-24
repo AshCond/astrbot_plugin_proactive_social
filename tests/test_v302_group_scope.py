@@ -157,11 +157,17 @@ class GroupRouteTest(unittest.TestCase):
         """配了绑定但没提这个群：不能因为「表非空」就当成允许。"""
         self.assertEqual(self._route([f"{BID}:999"], gid=GID), "unbound")
 
-    def test_two_roles_claiming_one_group_conflict(self):
+    def test_two_roles_claiming_one_group_each_own(self):
         raw = [f"{BID}:{GID}", f"{OTHER_BID}:{GID}"]
-        # 冲突对**双方**都是 conflict：谁都不能把「有别人也绑了」判成自己的。
-        self.assertEqual(self._route(raw), "conflict")
-        self.assertEqual(self._route(raw, bid=OTHER_BID), "conflict")
+        # 不同角色可以各自绑定同一个群，各自都是自己的 owner。
+        self.assertEqual(self._route(raw), "owner")
+        self.assertEqual(self._route(raw, bid=OTHER_BID), "owner")
+
+    def test_same_role_matching_two_rules_conflicts(self):
+        raw = [f"{BID}:{GID}", f"persona:evening:{GID}"]
+        # 同一角色同时命中 bot 规则和 persona 规则，才是真正的冲突。
+        self.assertEqual(self._route(raw, persona_id="evening"), "conflict")
+        self.assertEqual(self._route(raw, persona_id="morning"), "owner")
 
     def test_duplicate_lines_are_deduped_not_conflict(self):
         raw = [f"{BID}:{GID}", f"{BID}:{GID}"]
@@ -220,7 +226,7 @@ class GroupBindingBlockTest(unittest.TestCase):
         async def _persona(*_a, **_k):
             return "evening"
 
-        with mock.patch("social.engine.resolve_persona_id", _persona):
+        with mock.patch("social.engine.resolve_persona_selection", _persona):
             return _run(eng._group_binding_block(bid, gid))
 
     def test_no_config_never_blocks(self):
@@ -233,11 +239,13 @@ class GroupBindingBlockTest(unittest.TestCase):
         self.assertIn("绑定给了别的角色", self._bind(eng, bid=OTHER_BID))
         self.assertIn("不在 group_targets 里", self._bind(eng, gid="987654321"))
 
-    def test_conflict_explains_itself(self):
+    def test_two_roles_both_open(self):
         eng = self._engine_with_group(
             group_targets=[f"bot:{BID}:{GID}", f"bot:{OTHER_BID}:{GID}"]
         )
-        self.assertIn("冲突", self._bind(eng))
+        self.assertEqual(self._bind(eng), "")
+        self.assertEqual(self._bind(eng, bid=OTHER_BID), "")
+        self.assertNotIn("冲突", self._bind(eng))
 
 
 class GroupGateRecordingTest(unittest.TestCase):

@@ -698,7 +698,7 @@ def _umo_parts(umo: str) -> Tuple[str, str]:
     return "", ""
 
 
-def _session_context(umo: str, uid: str) -> Dict[str, Any]:
+def _session_context(umo: str, uid: str, *, bot_id: str = "", persona_id: str = "") -> Dict[str, Any]:
     """拼一个 memory_companion 认的会话上下文（它同时接受 dict）。
 
     `scope` 以前硬编码 "private"：群聊里检索长期记忆时，对面会按私聊作用域去过滤，
@@ -710,12 +710,17 @@ def _session_context(umo: str, uid: str) -> Dict[str, Any]:
     与测试/e2e 用。
     """
     platform, msg_type = _umo_parts(umo)
-    return {
+    context: Dict[str, Any] = {
         "session_id": str(umo or ""),
         "scope": "group" if msg_type in _GROUP_UMO_TYPES else "private",
         "user_id": str(uid or ""),
         "platform": platform,
     }
+    if str(bot_id or "").strip():
+        context["bot_id"] = str(bot_id).strip()
+    if str(persona_id or "").strip():
+        context["persona_id"] = str(persona_id).strip()
+    return context
 
 
 def _looks_like_budget_shell(text: str) -> bool:
@@ -1035,6 +1040,7 @@ class MemoryScope:
     session_id: str
     user_id: str
     scope: str = "private"
+    persona_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1096,7 +1102,8 @@ _SCOPED_WRITE_ARGS = (
     "bot_id", "platform", "session_id", "user_id", "scope", "content",
     "memory_type", "source_plugin", "idempotency_key", "metadata", "producer_capability",
 )
-_SCOPED_WRITE_METADATA = frozenset({"kind", "reason", "trigger", "channel"})
+_SCOPED_WRITE_ARGS_WITH_PERSONA = (*_SCOPED_WRITE_ARGS, "persona_id")
+_SCOPED_WRITE_METADATA = frozenset({"kind", "reason", "trigger", "channel", "about"})
 
 
 def _valid_identity(value: Any, limit: int) -> bool:
@@ -1115,6 +1122,8 @@ def _valid_scope(scope: Any) -> bool:
         _valid_identity(scope.bot_id, 120), _valid_identity(scope.platform, 80),
         _valid_identity(scope.session_id, 200), _valid_identity(scope.user_id, 120),
     )):
+        return False
+    if scope.persona_id and not _valid_identity(scope.persona_id, 120):
         return False
     if scope.bot_id.casefold() in {"self", "default", "unknown"}:
         return False
@@ -1272,6 +1281,7 @@ def _scoped_item(row: Any, scope: MemoryScope) -> str:
     if (
         row.get("scope") != scope.scope or row.get("session_id") != scope.session_id
         or row.get("platform", scope.platform) != scope.platform
+        or (scope.persona_id and row.get("persona_id") not in (None, "", scope.persona_id))
         or row.get("group_id") not in (None, "")
         or row.get("visibility") != "private_pair" or row.get("sayability") != "direct"
         or row.get("review_status") not in ("auto", "approved")
@@ -1338,6 +1348,7 @@ async def _search_scoped(
                 "bot_id": scope.bot_id, "platform": scope.platform,
                 "session_id": scope.session_id, "user_id": scope.user_id,
                 "scope": scope.scope, "strict_session_only": True,
+                **({"persona_id": scope.persona_id} if scope.persona_id else {}),
             },
         )
         current = _discover_scoped(context)
@@ -1498,6 +1509,8 @@ async def _write_scoped(
             return MemoryWriteResult("disabled", "companion_external_records_disabled")
         if idempotency_key:
             components = (scope.bot_id, scope.platform, scope.session_id, scope.user_id, scope.scope, memory_type, idempotency_key)
+            if scope.persona_id:
+                components = (components[0], components[1], components[2], components[3], scope.persona_id, *components[4:])
             encoded_key = "".join(f"{len(value)}:{value}" for value in components).encode("utf-8")
             idempotency_key = "asc:v3:" + hashlib.sha256(encoded_key).hexdigest()
         allowed_metadata = {
@@ -1512,12 +1525,16 @@ async def _write_scoped(
     if remaining <= 0:
         return MemoryWriteResult("timeout", "producer_enrollment_timeout")
     try:
-        receipt = await _await_scoped_call(
-            writer, remaining, bot_id=scope.bot_id, platform=scope.platform,
-            session_id=scope.session_id, user_id=scope.user_id, scope=scope.scope,
-            content=content, producer_capability=capability, memory_type=memory_type,
-            source_plugin=SOURCE_PLUGIN, idempotency_key=idempotency_key, metadata=allowed_metadata,
-        )
+        writer_kwargs: Dict[str, Any] = {
+            "bot_id": scope.bot_id, "platform": scope.platform,
+            "session_id": scope.session_id, "user_id": scope.user_id, "scope": scope.scope,
+            "content": content, "producer_capability": capability, "memory_type": memory_type,
+            "source_plugin": SOURCE_PLUGIN, "idempotency_key": idempotency_key,
+            "metadata": allowed_metadata,
+        }
+        if scope.persona_id and _named_call(writer, _SCOPED_WRITE_ARGS_WITH_PERSONA):
+            writer_kwargs["persona_id"] = scope.persona_id
+        receipt = await _await_scoped_call(writer, remaining, **writer_kwargs)
         return _parse_write_receipt(receipt)
     except asyncio.TimeoutError:
         # The remote side could have committed before the caller timed out.

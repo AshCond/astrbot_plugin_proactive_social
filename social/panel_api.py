@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from astrbot.api import logger
 
+from .config import save_config_updates
+
 try:  # 4.27.5 起提供；旧宿主没有时面板退化为只读静态页
     from astrbot.api.web import json_response as _json_response
     from astrbot.api.web import request as _web_request
@@ -1035,24 +1037,11 @@ class PanelApi:
                     coerced[key] = self._coerce_value(key, meta, value)
                 except ValueError as exc:
                     return self._fail(str(exc), code="bad_value", key=key)
-            previous = {key: raw.get(key) for key in coerced}
-            for key, value in coerced.items():
-                raw[key] = value
-            save = getattr(raw, "save_config", None)
-            saved = False
-            if callable(save):
-                try:
-                    save()
-                    saved = True
-                except Exception as exc:
-                    for key, old in previous.items():
-                        if old is None:
-                            raw.pop(key, None)
-                        else:
-                            raw[key] = old
-                    return self._fail(f"写配置文件失败: {exc}", code="save_failed")
-            else:
+            try:
+                save_config_updates(raw, coerced)
                 saved = True
+            except Exception as exc:
+                return self._fail(f"写配置文件失败: {exc}", code="save_failed")
             try:
                 eng.apply_config(raw)
             except Exception as exc:

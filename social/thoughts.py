@@ -375,10 +375,14 @@ def compose_simulated_message(
     uid: str,
     core_context: str = "",
     open_item: Optional[Dict[str, Any]] = None,
+    memory_note: str = "",
+    allow_silent: bool = True,
 ) -> str:
     """把 Thought 写成一段「模拟用户消息」交给主模型读。
 
     它不是角色台词，也不是要发出去的消息；主模型顺着正常回复链路自己说话。
+    memory_note 是这次由头检索到的长期记忆；allow_silent=True 时主模型可以只回
+    不打扰标记，由发送前钩子拦下，不强行开口。
     """
     u_copy = u_copy if isinstance(u_copy, dict) else {}
     target = _clean(
@@ -399,15 +403,29 @@ def compose_simulated_message(
     lines: List[str] = []
     lines.append("【角色自己的起念背景，不是对方消息，也不是要照念的台词。】")
     lines.append("现在是 " + when + "。")
+    if u_copy.get("_proactive_unanswered"):
+        _hours = _num(u_copy.get("_proactive_unanswered_hours"))
+        lines.append(
+            f"你上一条主动消息发出后对方还没回复（约 {_hours:g} 小时前）；"
+            "不要把它当成对方刚说的话，也不要重复追问。"
+        )
     if day_lines:
         lines.append("你这边：" + "；".join(day_lines))
     else:
         lines.append("你这边：过着自己的日常，没有被对方指挥。")
     if conv_rows:
-        lines.append("你们最近真实的对话：")
+        lines.append("你们最近真实的对话（括号里是她那边的本地时间）：")
         for row in conv_rows:
             who = "你" if row["dir"] == "out" else "对方"
-            lines.append("  " + who + "：" + _clean(row["text"], 70))
+            stamp = ""
+            ts = _num(row.get("ts"))
+            if ts > 0:
+                try:
+                    stamp = engine._moment_of(bid, ts).strftime("%m-%d %H:%M")
+                except Exception:
+                    stamp = ""
+            prefix = "  " + who + (f"（{stamp}）" if stamp else "") + "："
+            lines.append(prefix + _clean(row["text"], 70))
     if core_context:
         cleaned = "\n".join(
             _clean(neutralize_stale_gap_mentions(x), 160)
@@ -416,6 +434,16 @@ def compose_simulated_message(
         )
         if cleaned:
             lines.append(cleaned)
+    memory_lines = []
+    for raw in str(memory_note or "").splitlines():
+        cleaned = _clean(sanitize_her_prompt_text(raw), 180)
+        if cleaned and not is_unusable_reply(cleaned):
+            memory_lines.append(cleaned)
+        if len(memory_lines) >= 6:
+            break
+    if memory_lines:
+        lines.append("【长期记忆｜仅作背景，不是台词】")
+        lines.extend(memory_lines)
     lines.append("【起念依据｜内部背景，不是台词】")
     lines.append(_clean(thought.summary, 120))
     if thought.source:
@@ -449,6 +477,10 @@ def compose_simulated_message(
         "或自然问一句对方现在在做什么、方不方便聊；不要只发空泛问候。"
         "不要为了变化编造新经历；可以自然提问，但不要连续追问，也不要要求对方必须回复。"
     )
+    if allow_silent:
+        lines.append(
+            "如果你判断此刻不适合打扰对方，只回复 [[ASO_SILENT]]，不要发任何消息，也不要解释。"
+        )
     return "\n".join(lines)
 
 

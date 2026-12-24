@@ -304,7 +304,7 @@ AstrBot 4.30+ 的插件页里打开「主动社交面板」（`views/panel`）�
 
 ## 全部配置项
 
-> 下表与 [配置 schema](<_conf_schema.json>) 同源，共 153 项：面板里看到的默认值就是这里写的值。
+> 下表与 [配置 schema](<_conf_schema.json>) 同源，共 154 项：面板里看到的默认值就是这里写的值。
 > 父开关关闭时，部分子项会隐藏，但原有值不会因此被清除。
 
 | 配置键 | 默认值 | 中文名与说明 |
@@ -373,6 +373,7 @@ AstrBot 4.30+ 的插件页里打开「主动社交面板」（`views/panel`）�
 | `special_care_enabled` | `true` | **特别关心**：总开关：给少数人单独放宽间隔和额度。 |
 | `special_care_uids` | `[]` | **旧特别关心名单**：逐条填 `UID` 或 `平台实例:UID`；格式不变，不自动转成定向绑定。 |
 | `special_care_targets` | `[]` | **定向特别关心**：仅控制指定作用域的主动私聊；详见[定向特别关心](#定向特别关心)。 |
+| `special_care_exclusive` | `false` | **定向排他**：默认关闭，同一用户被不同角色分别定向时各角色都可联系；开启后只有命中本角色的规则才允许主动。 |
 | `special_care_auto` | `true` | **自动认定特别关心**：好感够高、聊得够多的人自动纳入并记住。 |
 | `special_care_min_affection` | `55` | **自动认定的好感门槛**：好感达到多少才自动纳入。 |
 | `special_care_min_turns` | `100` | **自动认定的对话轮数**：聊到多少轮才算关系够近。 |
@@ -507,7 +508,7 @@ Core 是可选的只读情境来源，不是 ASC 独立运行的前提。此处�
 
 ## 从 2.2.61 升级
 
-- `special_care_targets` 默认空，不改写旧 `special_care_uids` 或其他已保存的配置。需要定向联系时，自己填写并确认真实账号、实例与 persona ID。三种写法：`账号ID:用户ID`、`bot:账号ID[:实例]:用户ID`、`persona:真实personaID[:实例]:用户ID`；实例是会话地址首段（如 `npc-adapter`），不是面板上的人格昵称；同一个人被多条规则指向不同角色时按冲突处理，不猜也不发。
+- `special_care_targets` 默认空，不改写旧 `special_care_uids` 或其他已保存的配置。需要定向联系时，自己填写并确认真实账号、实例与 persona ID。三种写法：`账号ID:用户ID`、`bot:账号ID[:实例]:用户ID`、`persona:真实personaID[:实例]:用户ID`；实例是会话地址首段（如 `npc-adapter`），不是面板上的人格昵称；默认非排他：同一个人被多条规则指向不同角色时，各角色按自己的规则分别生效；同一角色重复规则才按冲突处理。`special_care_exclusive=true` 时其他角色对同一 UID 不生效。persona ID 本身含冒号时也能解析（从右往左取 UID 与实例）。
 - **升级后建议逐项确认**：先用 `/配置自检` 看「谁在发」、用 `/记忆联动自检` 看记忆这一环断在哪；`special_care_targets` 是否已填；旧 `special_care_uids` 是否还留着同一个 UID（会继续生效）；`special_care_auto` 是否会把别的角色自动认成特别关心；`strict_proactive_provider` 是否仍是旧值（指定的模型熔断后会一起停）；`memory_tools_enabled` 是否还是旧值；`group_targets` 是否为空（空 = 任何角色都能在任何群主动，和以前一样；要限定就先填）；`group_proactive_gap_seconds` 是否还是 0（群聊不受私聊跨角色间隔限制，防刷屏靠同群间隔、心流窗口和群聊每日上限）；`care_policy` 是否已按角色填写（空 = 任何角色都能对任何人主动，`reply_only` / `blocked` / `quiet` 不生效）；`global_proactive_gap_seconds` 的旧值仍然生效，但含义已收窄成「这个角色自己两次主动」的节奏，不再让所有角色互相错开；`private_same_target_gap_seconds` 默认 60 秒只防撞车。这些旧值都不会自动迁移。
 - `default`、`10000001`、`unknown_selfid` 的历史原样保留，不参加主动调度，也不迁移到真实账号名下；已识别的旧镜像归档在 ASC 状态内，不再作为活跃会话使用。旧记录没有可确认的归属时，不重新指认、不拼接到新作用域。
 - 让用户在正确账号、平台实例和人格下发送一条真实的入站消息，可重新建立对应的私聊作用域。这不是把旧互动、关系或发送进度搬过去，也不保证立即有可发内容。

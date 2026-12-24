@@ -212,6 +212,7 @@ def utter_done(text: str, age: float, count: int = 1) -> Tuple[bool, str]:
 STATE_VERSION = 2
 DEFAULT_BOT_KEY = "default"
 _PERSONA_UNSET = object()
+PERSONA_UNSET = _PERSONA_UNSET
 _NO_PERSONA_MARKER = "[%None]"
 _DIRECT_UMO_TYPES = frozenset({"friendmessage", "friend", "private", "privatemessage",
                                "direct", "directmessage", "dm", "pm", "p"})
@@ -591,6 +592,71 @@ class SocialState:
         _, bindings = self._user_tables(self._raw_bot(bid), key)
         return self._selected_persona(bid, key, uid, bindings, _PERSONA_UNSET)
 
+    def persona_binding(self, bid: str, uid: str, *, platform: str | None = None) -> Any:
+        """Return the raw binding value, or _PERSONA_UNSET when no entry exists."""
+        bid, uid = str(bid), str(uid)
+        key = self.current_platform(bid) if platform is None else str(platform or "")
+        _, bindings = self._user_tables(self._raw_bot(bid), key)
+        return bindings.get(uid, _PERSONA_UNSET)
+
+    def migrate_persona_bindings(self, resolver) -> int:
+        """Backfill legacy empty persona bindings from an account resolver.
+
+        Old versions wrote an explicit empty binding when AstrBot had no
+        explicit conversation persona, which detached every user from the
+        persona-shared table. This one-time migration copies local records into
+        _persona_platform_users, stamps the persona, and restores the binding.
+        Legacy _persona_users mirrors are merged as a fallback source.
+        """
+        if self.data.get("_persona_binding_migrated_v1"):
+            return 0
+        moved = 0
+        try:
+            old_mirrors = self._dict_at(self.data, "_persona_users")
+            for bid, bot in list(self._dict_at(self.data, "bots").items()):
+                if not isinstance(bot, dict):
+                    continue
+                for platform in self._account_platforms(bot):
+                    users, bindings = self._user_tables(bot, platform)
+                    for uid, local in list(users.items()):
+                        if not isinstance(local, dict):
+                            continue
+                        current = bindings.get(uid, _PERSONA_UNSET)
+                        if current not in (None, _PERSONA_UNSET, ""):
+                            continue
+                        try:
+                            persona = str(resolver(bid, platform, uid) or "")
+                        except Exception:
+                            persona = ""
+                        if not persona:
+                            continue
+                        shared_rows = self._shared_users(persona, platform, create=True)
+                        shared = shared_rows.get(uid)
+                        if not isinstance(shared, dict):
+                            shared = shared_rows[uid] = deepcopy(local)
+                            self.mark_dirty()
+                        else:
+                            self._merge_user(shared, deepcopy(local))
+                        label = persona.split(":", 1)[1] if ":" in persona else persona
+                        old_users = old_mirrors.get(label)
+                        old_local = old_users.get(uid) if isinstance(old_users, dict) else None
+                        if isinstance(old_local, dict):
+                            self._merge_user(shared, deepcopy(old_local))
+                        self._stamp_user(shared, uid, platform, persona)
+                        bindings[uid] = persona
+                        routes = self._account_routes(bot, platform, persona, create=True)
+                        if uid not in routes:
+                            routes[uid] = {"umo": str(local.get("umo") or "")}
+                        moved += 1
+            if moved:
+                self.mark_dirty()
+                logger.info(f"[proactive_social] 已为 {moved} 条本地记录补全 persona 绑定")
+        except Exception as exc:
+            logger.warning(f"[proactive_social] persona 绑定迁移失败（不影响运行）: {exc}")
+        self.data["_persona_binding_migrated_v1"] = True
+        self.mark_dirty()
+        return moved
+
     def _find_user(self, bid, uid, platform, persona_id=_PERSONA_UNSET):
         bot = self._raw_bot(bid)
         users, bindings = self._user_tables(bot, platform)
@@ -642,6 +708,51 @@ class SocialState:
             for key in self._account_platforms(bot) if platform is None else (str(platform or ""),):
                 for uid, record in _AccountUsers(self, account, key).items():
                     yield account, key, uid, record
+
+    def iter_all_users(self, bid: str | None = None, platform: str | None = None):
+        """Yield (bid, platform, uid, record, persona_id) for every reachable user.
+
+        Unlike iter_users (which only exposes account-visible contacts), this
+        also walks shared persona records attached through a route or binding.
+        Callers that must not miss a non-default persona (mind tick, pending
+        reaping, directed pool, settle_minds) use this view.
+        """
+        seen = set()
+        for account, key, uid, record in self.iter_users(bid=bid, platform=platform):
+            persona = self.persona_id_for_user(account, uid, platform=key) or ""
+            token = (account, key, str(uid), persona)
+            if token in seen:
+                continue
+            seen.add(token)
+            yield account, key, str(uid), record, persona
+        for account, bot in self._dict_at(self.data, "bots").items():
+            if not isinstance(bot, dict) or (bid is not None and account != str(bid)):
+                continue
+            keys = self._account_platforms(bot) if platform is None else (str(platform or ""),)
+            for key in keys:
+                bucket = self._platform_bucket(bot, key)
+                persona_ids = set()
+                bindings = bucket.get("personas") if isinstance(bucket, dict) else None
+                if isinstance(bindings, dict):
+                    persona_ids.update(str(value) for value in bindings.values() if value)
+                routes = bucket.get("routes") if isinstance(bucket, dict) else None
+                if isinstance(routes, dict):
+                    persona_ids.update(str(value) for value in routes if value)
+                for persona in persona_ids:
+                    shared = self._shared_users(persona, key)
+                    if not isinstance(shared, dict):
+                        continue
+                    route_map = self._account_routes(bot, key, persona)
+                    for uid, record in shared.items():
+                        if not isinstance(record, dict):
+                            continue
+                        token = (account, key, str(uid), persona)
+                        if token in seen:
+                            continue
+                        seen.add(token)
+                        route = route_map.get(uid)
+                        view = _PersonaUserView(record, route if isinstance(route, dict) else {}) if key else record
+                        yield account, key, str(uid), view, persona
 
     @staticmethod
     def _stamp_user(record, uid, platform, persona=""):

@@ -85,6 +85,31 @@ if on_llm_response is None:
 else:
     HOOK_LLM_RESPONSE = True
 
+# 发送前钩子：模拟主动链路里模型选择「这次不打扰」时清空结果。
+on_decorating_result = None
+try:
+    from astrbot.api.event.filter import on_decorating_result  # type: ignore[assignment]
+except Exception:
+    try:
+        from astrbot.api.event import filter as _filter_mod  # type: ignore[assignment]
+        on_decorating_result = getattr(_filter_mod, "on_decorating_result", None)
+    except Exception:
+        on_decorating_result = None
+
+if on_decorating_result is None:
+    def on_decorating_result(_func=None, **_kwargs):
+        if _func is not None:
+            return _func
+
+        def _decorator(func):
+            return func
+
+        return _decorator
+
+    HOOK_DECORATING_RESULT = False
+else:
+    HOOK_DECORATING_RESULT = True
+
 
 def _response_text(response):
     """从 LLM 响应对象里取纯文本；取不到返回空串，不拿对象 repr 冒充。"""
@@ -342,6 +367,16 @@ class AutonomousSocial(Star):
             self._engine.note_generation(event, _response_text(response))
         except Exception as exc:
             logger.debug(f"[proactive_social] 记录模型生成结果失败: {exc}")
+
+    @on_decorating_result()
+    async def decorate_simulated_result(self, event: AstrMessageEvent):
+        """模拟主动链路：模型选择沉默时清空结果，避免发出标记或强行开口。"""
+        if self._engine is None:
+            return
+        try:
+            await self._engine.decorate_simulated_outgoing(event)
+        except Exception as exc:
+            logger.warning(f"[proactive_social] 处理不打扰标记失败: {exc}")
 
     async def tidy_outgoing(self, event: AstrMessageEvent):
         """普通对话回复保持原样，不由插件改写。"""

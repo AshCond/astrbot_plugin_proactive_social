@@ -180,13 +180,47 @@ async def resolve_persona(context: Any, umo: str, cfg: Any = None) -> Tuple[str,
     # 人设存在但没名字时给中性占位；NO_PERSONA_MARKER 的含义是「不用人格」，不能拿来当名字显示
     return _persona_name(persona) or "（未命名人设）", _persona_prompt(persona)
 
-async def resolve_persona_id(context: Any, umo: str, cfg: Any = None) -> str:
-    """Return the explicitly selected state-sharing identity, not a default voice.
+async def resolve_persona_by_id(context: Any, persona_id: str) -> Tuple[str, str]:
+    """Load one persona by Core alias or AstrBot persona id/name.
 
-    AstrBot reports a forced persona in slot 3 and an explicit conversation
-    persona in the conversation itself. A valid default can generate the voice
-    without making unrelated accounts share state. Keep cfg in the signature
-    for existing callers; platform voice fallback is not an identity binding.
+    Core aliases look like "persona-id:娜莉灵"; AstrBot's manager may key by
+    either the full id or the label, so try both without guessing a fallback.
+    """
+    raw = str(persona_id or "").strip()
+    if not raw:
+        return "", ""
+    persona_mgr = getattr(context, "persona_manager", None)
+    getter = getattr(persona_mgr, "get_persona", None) if persona_mgr is not None else None
+    if not callable(getter):
+        return "", ""
+    candidates = [raw]
+    if ":" in raw:
+        label = raw.split(":", 1)[1].strip()
+        if label and label not in candidates:
+            candidates.append(label)
+    for candidate in candidates:
+        try:
+            persona = getter(candidate)
+            if inspect.isawaitable(persona):
+                persona = await persona
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 按人格 id 读取「{candidate}」失败: {exc}")
+            continue
+        if not persona:
+            continue
+        name = _persona_name(persona)
+        prompt = _persona_prompt(persona)
+        if prompt or name:
+            return name or "（未命名人设）", prompt
+    return "", ""
+
+
+async def resolve_persona_selection(context: Any, umo: str, cfg: Any = None) -> Optional[str]:
+    """Return the explicit persona selection for state sharing.
+
+    None means "no explicit selection" (a default voice is not an identity
+    binding). An empty string means the conversation explicitly opts out of
+    personas. A non-empty string is the explicitly selected persona id.
     """
     conversation_id = str(await _conversation_persona_id(context, umo) or "").strip()
     persona_mgr = getattr(context, "persona_manager", None)
@@ -209,12 +243,20 @@ async def resolve_persona_id(context: Any, umo: str, cfg: Any = None) -> str:
                     return ""
                 if selected and resolved[1] and selected == (forced or conversation_id):
                     return selected
-                return ""
+                return None
         except Exception as exc:
             logger.debug(f"[proactive_social] persona ID 解析失败: {exc}")
     # Older APIs may not provide the resolver, but an explicit conversation ID
     # still supplies positive evidence. Never substitute a display/default ID.
-    return "" if conversation_id == NO_PERSONA_MARKER else conversation_id
+    if conversation_id == NO_PERSONA_MARKER:
+        return ""
+    return conversation_id or None
+
+
+async def resolve_persona_id(context: Any, umo: str, cfg: Any = None) -> str:
+    """Backward-compatible string form: None becomes an empty string."""
+    selection = await resolve_persona_selection(context, umo, cfg)
+    return selection or ""
 
 
 async def _prefer_platform_persona(persona_mgr: Any, umo: str, persona: Any) -> Any:

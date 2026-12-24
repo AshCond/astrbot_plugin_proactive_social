@@ -126,6 +126,35 @@ class ComposeSimulatedMessageTest(unittest.TestCase):
         self.assertNotIn("你平时跟TA说话就是这样", text)
         self.assertIn("不要为了变化编造新经历", text)
 
+    def test_memory_note_and_silent_option(self):
+        engine = _Engine()
+        thought = types.SimpleNamespace(summary="想问问今天面试", source="关心", kind="care")
+        text = thoughts.compose_simulated_message(
+            engine,
+            thought=thought,
+            u_copy={"name": "阿明"},
+            u={},
+            now=1_000_000.0,
+            bid="b",
+            uid="u",
+            memory_note="她记得你上次说喜欢桂花。\n你们约定周末去看展。",
+            allow_silent=True,
+        )
+        self.assertIn("长期记忆", text)
+        self.assertIn("她记得你上次说喜欢桂花", text)
+        self.assertIn(simulated_message.SIM_SILENT_MARKER, text)
+        no_silent = thoughts.compose_simulated_message(
+            engine,
+            thought=thought,
+            u_copy={"name": "阿明"},
+            u={},
+            now=1_000_000.0,
+            bid="b",
+            uid="u",
+            allow_silent=False,
+        )
+        self.assertNotIn(simulated_message.SIM_SILENT_MARKER, no_silent)
+
 
 class DeterministicGuardTest(unittest.TestCase):
     """ASO-S1：防复读/防重复时间追问不受随机微行为影响。"""
@@ -524,6 +553,76 @@ class SimulatedRouteIntegrationTest(unittest.TestCase):
             self.assertEqual((u.get("mind_state") or {}).get("state"), "sent")
             self.assertEqual(u.get("last_proactive_sent"), self.NOW)
 
+    def test_simulated_prompt_includes_memory_note(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+
+        async def note(self, bid, umo, uid, query=""):
+            return "她记得你喜欢桂花"
+
+        with self._patches(eng, real_compose=True), \
+                mock.patch.object(SocialEngine, "_fetch_memory_note", note):
+            ok, why = self._speak(eng, u)
+            self.assertTrue(ok, why)
+            message = adapter.events[0].abm.message_str
+            self.assertIn("长期记忆", message)
+            self.assertIn("她记得你喜欢桂花", message)
+
+    def test_simulated_outbound_writes_memory(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+        calls = []
+
+        def remember(self, umo, uid, text, ts, about="", *, bid=""):
+            calls.append((umo, uid, text, ts, about, bid))
+
+        with self._patches(eng), \
+                mock.patch.object(SocialEngine, "_remember_proactive", remember):
+            ok, why = self._speak(eng, u)
+            self.assertTrue(ok, why)
+            ev = adapter.events[0]
+            ev._result = _Result()
+            ev._has_send_oper = True
+            asyncio.run(eng.note_spoken(ev))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "aiocqhttp:FriendMessage:u1")
+        self.assertEqual(calls[0][2], "今天路过那家店，想起你说过喜欢")
+        self.assertEqual(calls[0][5], "bot1")
+
+    def test_silent_marker_is_cleared_and_refunded(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+
+        async def no_cleanup(self, umo, text):
+            return False
+
+        with self._patches(eng), \
+                mock.patch.object(SocialEngine, "_forget_simulated_trigger_message_later", no_cleanup):
+            ok, why = self._speak(eng, u)
+            self.assertTrue(ok, why)
+            ev = adapter.events[0]
+
+            class SilentResult:
+                def get_plain_text(self):
+                    return simulated_message.SIM_SILENT_MARKER
+
+            ev._result = SilentResult()
+            cleared = []
+
+            def clear():
+                ev._result = None
+                cleared.append(1)
+
+            ev.clear_result = clear
+            handled = asyncio.run(eng.decorate_simulated_outgoing(ev))
+            self.assertTrue(handled)
+            self.assertEqual(cleared, [1])
+            self.assertIsNone(ev.get_result())
+            self.assertFalse(u.get("pending_simulated"))
+            self.assertEqual(eng._refunds, [("bot1", "u1")])
+            self.assertEqual(int(eng._m.get("sim_skipped_total", 0)), 1)
+            self.assertEqual((u.get("mind_state") or {}).get("state"), "idle")
+
     def test_duplicate_outbound_callback_does_not_double_commit(self):
         adapter = _Adapter()
         eng, u = self._engine(adapter)
@@ -634,19 +733,20 @@ class SimulatedRouteIntegrationTest(unittest.TestCase):
             self.assertEqual((u.get("mind_state") or {}).get("state"), "idle")
             self.assertNotEqual(u.get("last_proactive_sent"), self.NOW)
 
-    def test_reaper_marks_timeout_without_fake_sent_or_refund(self):
+    def test_reaper_reclaims_timeout_and_refunds(self):
         adapter = _Adapter()
         eng, u = self._engine(adapter)
         with self._patches(eng):
             ok, why = self._speak(eng, u)
             self.assertTrue(ok, why)
             eng._reap_pending_simulated(self.NOW + SIM_PENDING_TIMEOUT_SECONDS + 1)
-            pending = u.get("pending_simulated") or {}
-            self.assertEqual(pending.get("state"), "timeout")
-            self.assertEqual(pending.get("send"), "unknown")
+            self.assertFalse(u.get("pending_simulated"), "超时后不能继续占着 pending")
+            timeout = u.get("last_simulated_timeout") or {}
+            self.assertEqual(timeout.get("state"), "timeout")
+            self.assertEqual(timeout.get("send"), "unknown")
             self.assertEqual((u.get("mind_state") or {}).get("state"), "idle")
             self.assertNotEqual(u.get("last_proactive_sent"), self.NOW)
-            self.assertEqual(eng._refunds, [])
+            self.assertEqual(eng._refunds, [("bot1", "u1")])
 
     def test_second_trigger_does_not_overwrite_pending(self):
         adapter = _Adapter()

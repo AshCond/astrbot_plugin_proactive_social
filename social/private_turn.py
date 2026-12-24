@@ -98,12 +98,20 @@ def dialogue(
     category = meta.get('category')
     if category not in THREADS and category != 'closer' and not include_recent_context:
         return []
-    if unanswered(user):
+    # 背景参考不因「上一条主动还没回」而整段消失：未回复状态单独喂给模型，
+    # 但不能让模型因此看不到最近真实说过的话。
+    if unanswered(user) and not include_recent_context:
         return []
-    age_limit = max(TOPIC_CONTINUE_THRESHOLD, window) if category in {'continue', 'closer'} else TOPIC_CONTINUE_THRESHOLD
+    age_limit = max(TOPIC_CONTINUE_THRESHOLD, window)
+    if not include_recent_context and category not in {'continue', 'closer'}:
+        age_limit = TOPIC_CONTINUE_THRESHOLD
     seen = _num(user.get('last_seen'))
-    if seen <= 0 or not 0 <= now - seen <= age_limit:
+    if not include_recent_context and (seen <= 0 or not 0 <= now - seen <= age_limit):
         return []
+    lower = now - age_limit
+    if category in {'continue', 'closer'}:
+        # 续话/收尾仍然不能拿上一条主动之前的话当「这轮刚说的」。
+        lower = max(lower, last_proactive(user))
     source = user.get('conversation')
     result = []
     for row in source if isinstance(source, list) else ():
@@ -112,7 +120,7 @@ def dialogue(
         ts = _num(row.get('ts'))
         text = str(row.get('text') or '').strip()
         direction = row.get('dir', 'in')
-        if ts > 0 and max(now - age_limit, last_proactive(user)) < ts <= now and text and direction in ('in', 'out'):
+        if ts > 0 and lower < ts <= now and text and direction in ('in', 'out'):
             result.append({'dir': direction, 'text': text, 'ts': ts})
     return result if any(row['dir'] == 'in' for row in result) else []
 

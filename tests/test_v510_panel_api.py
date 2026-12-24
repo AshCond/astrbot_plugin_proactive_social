@@ -139,7 +139,7 @@ class PanelApiTest(unittest.TestCase):
         data = out["data"]
         for key in ("version", "running", "enabled", "accounts", "bots", "counts", "snooze", "status_text"):
             self.assertIn(key, data)
-        self.assertEqual(data["version"], "5.4.0")
+        self.assertEqual(data["version"], "5.5.0")
         self.assertIsInstance(data["bots"], list)
 
     def test_why_and_log(self):
@@ -295,7 +295,7 @@ class PanelUpgradeTest(unittest.TestCase):
 
     def test_version_and_metadata(self):
         meta = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
-        self.assertIn('version: "5.4.0"', meta)
+        self.assertIn('version: "5.5.0"', meta)
         self.assertIn("    version: 2", meta)
         changelog = (PLUGIN_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, r"(?m)^## v5\.2\.1\b")
@@ -307,7 +307,7 @@ class PanelUpgradeTest(unittest.TestCase):
         out = asyncio.run(self.api.h_integrations())
         self.assertEqual(out["status"], "ok")
         data = out["data"]
-        self.assertEqual(data["version"], "5.4.0")
+        self.assertEqual(data["version"], "5.5.0")
         self.assertIn("facade", data)
         self.assertIsInstance(data["facade"], dict)
         self.assertIn("connected", data["facade"])
@@ -375,6 +375,30 @@ class PanelUpgradeTest(unittest.TestCase):
             "applySettingsFilter", "resetAllSettings", "syncSettingDom",
         ):
             self.assertIn(marker, page, f"面板缺少升级标记：{marker}")
+
+
+class ConfigMergeSaveTest(unittest.TestCase):
+    """外部进程改过的配置键不能被插件整份写回覆盖。"""
+
+    def test_save_config_updates_merges_disk_keys(self):
+        from social.config import save_config_updates
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cfg.json"
+            path.write_text(
+                json.dumps({"external_key": "keep", "activity_level": 10}),
+                encoding="utf-8",
+            )
+
+            class _Cfg(dict):
+                config_path = str(path)
+
+            cfg = _Cfg({"activity_level": 10})
+            save_config_updates(cfg, {"activity_level": 30})
+            disk = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(disk["external_key"], "keep")
+            self.assertEqual(disk["activity_level"], 30)
+            self.assertEqual(cfg["activity_level"], 30)
 
 
 if __name__ == "__main__":

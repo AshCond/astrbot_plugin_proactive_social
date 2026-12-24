@@ -270,14 +270,15 @@ class ConfigSelfcheckTest(unittest.TestCase):
         self.assertIn("本角色会优先开口", text)
         self.assertIn("小七", text)
 
-    def test_conflicting_rules_are_flagged(self):
+    def test_multiple_roles_can_share_target(self):
         eng = _engine(
             special_care_targets=[f"{BID}:{UID}", f"persona:other:{UID}"]
         )
         _seed_user(eng)
         text = eng.config_selfcheck(BID)
-        self.assertIn("冲突", text)
-        self.assertIn("谁都不发", text)
+        self.assertIn("1 个对象归本角色优先", text)
+        self.assertIn("本角色会优先开口", text)
+        self.assertNotIn("冲突", text)
 
     def test_no_hit_is_flagged(self):
         eng = _engine(special_care_targets=["2625379556:" + UID])
@@ -285,7 +286,7 @@ class ConfigSelfcheckTest(unittest.TestCase):
         text = eng.config_selfcheck(BID)
         self.assertIn("一条都没命中", text)
 
-    def test_group_binding_preview_and_conflict(self):
+    def test_group_binding_preview_allows_multiple_roles(self):
         eng = _engine(
             allow_group_chat=True,
             group_targets=[f"{BID}:{GID}", f"persona:other:{GID}"],
@@ -293,7 +294,8 @@ class ConfigSelfcheckTest(unittest.TestCase):
         eng.state.group(BID, GID)["umo"] = GROUP_UMO
         text = eng.config_selfcheck(BID)
         self.assertIn("group_targets：2 条", text)
-        self.assertIn("冲突群", text)
+        self.assertIn("可开口", text)
+        self.assertNotIn("冲突群", text)
 
     def test_group_switch_off_with_bindings_is_flagged(self):
         eng = _engine(allow_group_chat=False, group_targets=[f"{BID}:{GID}"])

@@ -270,11 +270,16 @@ class MindPipeline:
         fired: List[Dict[str, Any]] = []
         changed = False
         try:
-            users = list(self._engine.state.iter_users())
+            all_iter = getattr(self._engine.state, "iter_all_users", None)
+            users = list(all_iter()) if callable(all_iter) else list(self._engine.state.iter_users())
         except Exception as exc:
             logger.debug(f"[proactive_social][mind:tick_iter_users] {type(exc).__name__}: {exc}")
             return []
-        for bid, _platform, uid, user in users:
+        for row in users:
+            if len(row) == 5:
+                bid, _platform, uid, user, _persona = row
+            else:
+                bid, _platform, uid, user = row
             if not isinstance(user, dict):
                 continue
             raw = user.get(fsm.KEY)

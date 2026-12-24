@@ -20,6 +20,21 @@ from astrbot.api import logger
 SIM_EXTRA = "_aso_simulated"
 SIM_META = "_aso_sim_meta"
 GROUP_AIR_EXTRA = "_aso_group_air"
+# 主模型在模拟主动链路里判断「此刻不打扰」时只回这个标记；
+# 发送前钩子看到它就清空结果，不把任何内容发给用户。
+SIM_SILENT_MARKER = "[[ASO_SILENT]]"
+
+
+def is_silent_text(text: Any) -> bool:
+    """判断模型回复是不是「这次不打扰」标记（容忍首尾空白和常见标点）。"""
+    body = str(text or "").strip()
+    if not body:
+        return False
+    if body == SIM_SILENT_MARKER:
+        return True
+    # 有的模型会把标记包在引号/反引号或句号里；只接受标记本身，避免误伤正常台词。
+    compact = body.strip(" \t\r\n\x60\"'“”‘’。.!！?？")
+    return compact == SIM_SILENT_MARKER
 
 
 def _classes():
@@ -218,6 +233,8 @@ __all__ = [
     "SIM_EXTRA",
     "SIM_META",
     "GROUP_AIR_EXTRA",
+    "SIM_SILENT_MARKER",
+    "is_silent_text",
     "can_deliver",
     "deliver",
     "event_extra",

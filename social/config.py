@@ -200,6 +200,44 @@ def _write_json_atomic(path: str, payload: Any) -> None:
         raise
 
 
+def save_config_updates(config: Any, updates: Dict[str, Any]) -> None:
+    """只把 updates 写回配置，尽量不覆盖外部进程刚改过的其它键。
+
+    AstrBotConfig.save_config() 会把内存里的整份配置写盘；外部 402/面板流程
+    在插件读入之后改了配置时，整份写回会把别人的修改覆盖掉。真实 AstrBot
+    配置带 config_path：先读磁盘、只合并本次 updates，再原子替换；测试桩或
+    老宿主没有 config_path 时仍走 save_config()，失败回滚内存值。
+    """
+    path = str(getattr(config, "config_path", "") or "")
+    if path and os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                disk = json.load(f)
+        except Exception:
+            disk = None
+        if isinstance(disk, dict):
+            disk.update(updates)
+            _write_json_atomic(path, disk)
+            for key, value in updates.items():
+                config[key] = value
+            return
+    save = getattr(config, "save_config", None)
+    if not callable(save):
+        raise RuntimeError("配置对象没有 save_config 方法，也没有可写配置文件")
+    previous = {key: config.get(key) for key in updates}
+    try:
+        for key, value in updates.items():
+            config[key] = value
+        save()
+    except BaseException:
+        for key, old in previous.items():
+            if old is None:
+                config.pop(key, None)
+            else:
+                config[key] = old
+        raise
+
+
 # 有效运行模式
 # 只有这两种：auto 会自动探测有没有 Core，standalone 则完全不读它。
 # 曾经还有个人为的 "humanoid（强制要求 Core）"，但代码里从来没有对应分支，
@@ -1079,8 +1117,11 @@ class SocialConfig:
     special_care_enabled: bool = True
     # 逐条 "uid"，或 "平台:uid"（平台就是 umo 的第一段，如 aiocqhttp / 娜莉灵）
     special_care_uids: Any = field(default_factory=list)
-    # Exclusive proactive ownership, separate from the legacy UID/title syntax.
+    # Special-care target rules, separate from the legacy UID/title syntax.
+    # Non-exclusive by default: several roles may be special care for the same
+    # user. Set special_care_exclusive=True to keep the old exclusive behaviour.
     special_care_targets: Any = field(default_factory=list)
+    special_care_exclusive: bool = False
     special_care_auto: bool = True
     special_care_min_affection: int = SPECIAL_CARE_MIN_AFFECTION_DEFAULT
     special_care_min_turns: int = 100
@@ -1738,6 +1779,7 @@ class SocialConfig:
             special_care_enabled=gb("special_care_enabled", True),
             special_care_uids=gl("special_care_uids", None),
             special_care_targets=gl("special_care_targets", None),
+            special_care_exclusive=gb("special_care_exclusive", False),
             special_care_auto=gb("special_care_auto", True),
             special_care_min_affection=max(
                 0, min(100, gi("special_care_min_affection", SPECIAL_CARE_MIN_AFFECTION_DEFAULT))
@@ -2147,17 +2189,11 @@ def migrate_legacy_defaults(config: Any, baseline_dir: str, version: str) -> Lis
             )
         )
         if is_legacy_continue:
-            save_config = getattr(config, "save_config", None)
-            if not callable(save_config):
-                _warn_config_once("continue_after_minutes", "自动迁移失败：配置对象没有 save_config 方法；保留旧值且不写本版标记")
-                return hints
-            config["continue_after_minutes"] = CONTINUE_AFTER_DEFAULT
             try:
-                save_config()
+                save_config_updates(config, {"continue_after_minutes": CONTINUE_AFTER_DEFAULT})
             except Exception as e:
-                config["continue_after_minutes"] = old_continue
                 try:
-                    save_config()
+                    save_config_updates(config, {"continue_after_minutes": old_continue})
                 except Exception as restore_exc:
                     _warn_config_once("continue_after_minutes:restore", f"旧值回滚持久化失败：{restore_exc}")
                 _warn_config_once("continue_after_minutes", f"自动迁移失败：{e}；已恢复旧值且不写本版标记")

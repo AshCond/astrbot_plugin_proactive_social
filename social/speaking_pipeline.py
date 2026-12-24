@@ -178,9 +178,17 @@ async def _speak_simulated(
     except Exception as exc:
         _log_suppressed("open_item_select", exc, bid=bid, uid=uid)
         open_row = None
+    try:
+        memory_note = await SocialEngine._fetch_memory_note(
+            self, bid, umo, uid, query=str(getattr(thought, "summary", "") or "")
+        )
+    except Exception as exc:
+        _log_suppressed("memory_note", exc, bid=bid, uid=uid)
+        memory_note = ""
     message_text = thoughts.compose_simulated_message(
         self, thought=thought, u_copy=u_copy, u=u, now=now, bid=bid, uid=uid,
         core_context=core_context, open_item=open_row,
+        memory_note=memory_note, allow_silent=bool(allow_veto),
     )
     if not str(message_text or "").strip():
         return _gate_blocked(self, "empty_simulated_message", "模拟上下文太薄，这一轮不触发")
@@ -830,6 +838,15 @@ async def _speak_inner(
     )
 
     if _sim_mode:
+        # 模拟路线也走同一套「最近真实对话」投影：带时间戳、按时间窗口裁剪，
+        # 不再把合并后的整段会话历史当成刚发生的事喂给主模型。
+        try:
+            SocialEngine._prepare_private_context(
+                self, u_copy, u, {"category": "", "mode": ""}, now,
+                u_copy.get("_recent_proactive") or [],
+            )
+        except Exception as exc:
+            _log_suppressed("sim_prepare_context", exc, bid=bid, uid=uid)
         return await SocialEngine._speak_simulated(
             self, bid=bid, uid=uid, u=u, u_copy=u_copy, umo=umo, now=now,
             allow_veto=allow_veto, preset=preset, core_context=core_context,
@@ -998,10 +1015,11 @@ async def _speak_inner(
     # 跟着被跳过，只剩下面那条老 prompt 直写——这不是「降权」，是把
     # 「先想再说」这一层砍了。开关该管的是「模型说 NO 时要不要真丢」，
     # 不该管「要不要先规划」。
-    if parts is None and allow_veto:
-        # v2.1.4：先规划后写作。规划路径不可用（没开、模型退避、输出解析不了、
-        # 或者老版本 generator 根本没有 decide_with_plan）时原样退回 decide()，
-        # 行为与 2.1.3 一致；退路写在 _decide_proactive 里，只留一处。
+    if parts is None and allow_veto and bool(getattr(self.cfg, "llm_gate", False)):
+        # llm_gate 打开时才先让模型裁决「现在要不要说」；关闭时直接走一次生成，
+        # 不再花两次模型调用，也不把模型的 NO 降权后照样发出去。
+        # 规划路径不可用（没开、模型退避、输出解析不了、或者老版本 generator
+        # 根本没有 decide_with_plan）时原样退回 decide()，行为与 2.1.3 一致。
         try:
             decision, _cards = await SocialEngine._decide_proactive(
                 self,
@@ -1060,77 +1078,23 @@ async def _speak_inner(
             # 规划说 skip 是规划层的结论，码要与「模型写完觉得不该说」分开：
             # 前者是「这件事现在不值得开口」，后者是「这句话不合适」；排障时
             # 一个该去看证据卡/时间，一个该去看措辞。
-            # ── 否决不再等于「这条没了」（v4.0.0）────────────────
-            # llm_gate 默认已经关掉，但用户打开它时，原来的行为是「模型说 NO
-            # 就整条丢」——而模型最容易对「早安 / 约定 / 续聊 / 回访」答 NO：
-            # 它看到的是「对方没回你」，看不到「今天早上她说过要打招呼」。
-            # 这几类恰恰是用户点名「条件满足就必然要有候选」的。
-            # 所以这里带着否决理由**再写一次**：改判成「说」，只换措辞。
-            # 其余由头保持原样——模型觉得不合适就不发，这是它的裁量权。
-            if not self.cfg.llm_gate:
-                # llm_gate 关着（v4.0.0 的默认）：模型说 NO 只降权，不否决。
-                # 不丢这条，也不按类别区别对待——它只是「不太想说」，
-                # 把这句话原样交给写作侧，由她在措辞上决定说得轻一点还是绕开。
-                _soft = (
-                    "【降权】上一步判定「现在不太该说」，理由："
-                    f"{str(decision.why_not or '')[:60]}。"
-                    "这一条不因此作废：请照上面的由头写，语气比平时轻一点就好，"
-                    "不要解释这个判定、不要道歉、不要提问式试探。"
-                )
-                memory_note = f"{memory_note}\n{_soft}" if memory_note else _soft
-                _cat = ""
-            else:
-                _cat = str((reason_meta or {}).get("category") or "")
-            if _cat and _cat in _VETO_OVERRIDE_CATEGORIES:
-                _veto_note = (
-                    "【改判】上一步判定「现在不该说」，理由："
-                    f"{str(decision.why_not or '')[:60]}。"
-                    f"但这条属于「她自己想开口」的一类（{_cat}：早安/约定/续聊/回访），"
-                    "请直接按上面的由头写一句话发出去。只改措辞，不要解释这个判定、"
-                    "不要道歉、不要提问式试探。"
-                )
-                try:
-                    _ov_parts = await SocialEngine._generate_parts(
-                        self,
-                        umo=umo,
-                        target=u_copy,
-                        core_context=core_context,
-                        reason=reason,
-                        reason_meta=reason_meta,
-                        persona_prompt=persona_prompt,
-                        mind=mind,
-                        at=now,
-                        clock_offset=self._clock_offset_for(bid),
-                        memory_note=(
-                            f"{memory_note}\n{_veto_note}" if memory_note else _veto_note
-                        ),
-                        memory_raw=_memory_raw,
-                        bid=bid,
-                    )
-                except Exception as exc:
-                    _ov_parts = None
-                    logger.warning(f"[proactive_social] 否决后重写失败: {exc}")
-                if _ov_parts:
-                    parts = list(_ov_parts)
-                    self._m["veto_overridden"] = int(self._m.get("veto_overridden", 0)) + 1
-                    self.log(f"模型否决但属于 {_cat} 类由头，带理由重写后发出")
-            if parts is None and self.cfg.llm_gate:
-                # 只有显式打开 llm_gate（一票否决）时才在这里收口。
-                # 默认关闭时上面已经写了「降权」提示，往下走去写这句话。
-                _plan_obj = getattr(decision, "plan", None)
-                if _plan_obj is not None and str(getattr(_plan_obj, "decision", "") or "") == "skip":
-                    return _gate_blocked(self, 
-                        "plan_skipped",
-                        f"想过，但觉得现在不该说：{decision.why_not}",
-                        skip_reason=str(
-                            getattr(_plan_obj, "skip_reason", "") or decision.why_not or "other"
-                        )[:40],
-                    )
+            # 模型说「现在不该说」就是裁决：不再因为 llm_gate 关着就改写成
+            # 「降权后照样发」，也不再把早安/约定类强行改判。否决不消耗由头，
+            # 只做上面的轻退避。
+            _plan_obj = getattr(decision, "plan", None)
+            if _plan_obj is not None and str(getattr(_plan_obj, "decision", "") or "") == "skip":
                 return _gate_blocked(self, 
-                    "model_declined",
+                    "plan_skipped",
                     f"想过，但觉得现在不该说：{decision.why_not}",
-                    why=str(decision.why_not or "")[:80],
+                    skip_reason=str(
+                        getattr(_plan_obj, "skip_reason", "") or decision.why_not or "other"
+                    )[:40],
                 )
+            return _gate_blocked(self, 
+                "model_declined",
+                f"想过，但觉得现在不该说：{decision.why_not}",
+                why=str(decision.why_not or "")[:80],
+            )
         if parts is None:
             # 用 getattr 兜底：规划对象是外部实现（generator 侧）给的，
             # 老实现可能只有 send/why_not 而没有 parts。
@@ -1387,12 +1351,19 @@ async def _speak_inner(
         _recent = [e.get("text", "") for e in self.state.recent_proactive(bid, uid, self._time())]
         _called = str(self._last_persona.get(bid, "") or "")
         _sp_priv = _species_safe(self, bid)
+        try:
+            _cross_others = self.state.recent_proactive_others(
+                bid, uid, self._time(), hours=2.0
+            )
+        except Exception:
+            _cross_others = []
         bad_seg, seg_why = self._verify_all_segments(
             segments, recent=_recent, called=_called, species=_sp_priv,
             max_length=int(getattr(self.cfg, "max_message_length", 0) or 0),
             peer_context=u.get("conversation") or (),
             peer_context_kind="private",
             now=self._time(),
+            cross_user=_cross_others,
         )
         if seg_why and not bad_seg:
             bad_seg = "[empty segment]"
@@ -1840,11 +1811,11 @@ async def _speak_inner(
                 f"[proactive_social] 发送成功但记账失败（消息已送达，不回退额度）: {_acct_exc}"
                 + throttle.summary(f"speak.account.{bid}")
             )
-    self.signals.note_proactive(uid, sent_ts, bid, text=segments[0])
+    self.signals.note_proactive(uid, sent_ts, bid, text="\n".join(segments))
     # 社交运行时：进入等待状态，由定时 tick 推进发送后/未回微行为。
     mind_integration.post_send(self, bid, uid, u, segments, sent_ts)
     if len(segments) > 1:
-        self._schedule_burst(bid, uid, segments[1:], waits, sent_ts)
+        self._schedule_burst(bid, uid, segments[1:], waits, sent_ts, about=_sent_about)
         veto_note = f"\n（按这个 Bot 的分段设置，稍后还会补 {len(segments) - 1} 条）"
     self._last_llm_error.pop(bid, None)
     return True, (

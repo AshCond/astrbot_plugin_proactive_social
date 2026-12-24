@@ -758,8 +758,17 @@
     "special_care_targets": {
         "type": "list",
         "default": [],
-        "description": "定向特别关心（只让指定角色主动联系）",
-        "hint": "可填 账号ID:用户ID、bot:账号ID:实例:用户ID、persona:人格ID:实例:用户ID（实例可省略）。同一范围冲突时不主动发；未命中继续用旧名单。实例是会话地址首段，不是面板上的人格昵称。",
+        "description": "定向特别关心（指定角色优先联系）",
+        "hint": "可填 账号ID:用户ID、bot:账号ID:实例:用户ID、persona:人格ID:实例:用户ID（实例可省略）。persona id 可含冒号。多个不同角色可以同时指向同一个用户；同一角色重复规则才冲突。默认不排斥其他角色，开启 special_care_exclusive 才排他。实例是会话地址首段，不是面板上的人格昵称。",
+        "condition": {
+            "special_care_enabled": true
+        }
+    },
+    "special_care_exclusive": {
+        "type": "bool",
+        "default": false,
+        "description": "特别关心排他",
+        "hint": "开启后，某个用户被某个角色定向特别关心时，其他角色不再主动联系该用户；默认关闭，允许多个角色同时特别关心。",
         "condition": {
             "special_care_enabled": true
         }

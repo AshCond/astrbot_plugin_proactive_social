@@ -32,7 +32,11 @@ class CareTarget:
 
 
 def parse_care_targets(raw: Any) -> tuple[CareTarget, ...]:
-    """Read bot_id:uid, bot:id[:instance]:uid or persona:id[:instance]:uid."""
+    """Read bot_id:uid, bot:id[:instance]:uid or persona:id[:instance]:uid.
+
+    persona ids may contain colons (for example persona-id:娜莉灵), so parse
+    from the right: uid, optional instance, then the remaining identity.
+    """
     lines = [raw] if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else []
     targets = {}
     for line in lines:
@@ -40,35 +44,58 @@ def parse_care_targets(raw: Any) -> tuple[CareTarget, ...]:
             continue
         for item in line.replace("，", ",").replace("；", ",").replace(";", ",").replace("\n", ",").split(","):
             parts = [x.strip() for x in item.replace("：", ":").split(":")]
-            if not all(parts):
+            if len(parts) < 2 or not all(parts):
                 continue
-            if len(parts) == 2 and parts[0] not in {"bot", "persona"}:
-                kind, who, instance, uid = "bot", parts[0], "", parts[1]
-            elif len(parts) in (3, 4) and parts[0] in {"bot", "persona"}:
-                kind, who, uid = parts[0], parts[1], parts[-1]
-                instance = parts[2] if len(parts) == 4 else ""
+            if parts[0].lower() in {"bot", "persona"}:
+                kind = parts[0].lower()
+                rest = parts[1:]
             else:
+                kind = "bot"
+                rest = parts
+            if len(rest) < 2:
                 continue
-            if kind == "bot" and not usable_account(who):
+            uid = rest[-1]
+            head = rest[:-1]
+            if len(head) >= 2 and _looks_like_instance(head[-1]):
+                instance = head[-1]
+                identity = ":".join(head[:-1])
+            else:
+                instance = ""
+                identity = ":".join(head)
+            if not identity or not uid:
                 continue
-            target = CareTarget(kind, who, instance, uid)
+            if kind == "bot" and not usable_account(identity):
+                continue
+            target = CareTarget(kind, identity, instance, uid)
             targets[target] = None
     return tuple(targets)
 
 
 def care_route(raw: Any, *, bid: str, persona_id: str, instance: str, uid: str) -> str:
-    """Return owner, other, conflict, or unbound. Instance-specific rules win."""
+    """Return owner, other, conflict, or unbound. Instance-specific rules win.
+
+    Rules for other roles do not conflict with this role: each identity is
+    evaluated on its own. Several roles may therefore be special care for the
+    same user; only duplicate rules for the *same* identity are a conflict.
+    """
     entries = [row for row in parse_care_targets(raw) if row.uid == uid]
     exact = [row for row in entries if row.instance and row.instance == instance]
     matches = exact or [row for row in entries if not row.instance]
     if not matches:
         # An undetermined instance could be a pinned address, so do not guess.
         return "other" if entries and not instance else "unbound"
-    if len(matches) != 1:
+    current = str(bid or "")
+    persona = str(persona_id or "")
+    owned = [
+        row for row in matches
+        if (row.kind == "bot" and row.identity == current and usable_account(bid))
+        or (row.kind == "persona" and persona and row.identity == persona)
+    ]
+    if not owned:
+        return "other"
+    if len(owned) != 1:
         return "conflict"
-    row = matches[0]
-    current = bid if row.kind == "bot" else persona_id
-    return "owner" if usable_account(bid) and row.identity == current else "other"
+    return "owner"
 
 
 
@@ -157,26 +184,28 @@ def describe_group_targets_for(raw: Any, gid: str) -> tuple[str, ...]:
 def group_route_preview(raw: Any, *, bid: str, gid: str) -> str:
     """v3.0.3：不解析 persona 的**粗判**，给只能同步执行的状态页用。
 
-    返回 open / conflict / owner_bot / persona_rule / other：
+    返回 open / owner_bot / persona_rule / other：
     - open：没配 group_targets，任何角色都能主动；
-    - conflict：同一个群被两条以上不同规则指向，运行时谁都不发；
     - owner_bot：本角色账号 ID 精确命中（不用 persona 就能确定放行）；
     - persona_rule：命中的是角色规则，运行时还要解析 persona 才能定；
-    - other：这个群绑给了别的账号/角色。
+    - other：这个群只绑给了别的账号/角色。
 
-    只是预览：真正放行与否由 engine._group_binding_block 运行期判定，
-    实例优先、persona 归属这些细节以它为准。
+    不同角色可以各自绑定同一个群，预览不再把「多人绑定」当成冲突；
+    只有同一角色同时命中多条规则时才由运行期判冲突。实例优先、persona
+    归属这些细节以 engine._group_binding_block 为准。
     """
-    targets = [t for t in parse_group_targets(raw) if t.gid == str(gid or "")]
-    if not targets:
+    rows = [t for t in parse_group_targets(raw) if t.gid == str(gid or "")]
+    if not rows:
         return "open"
-    ids = {(t.kind, t.identity) for t in targets}
-    if len(ids) > 1:
-        return "conflict"
-    kind, who = next(iter(ids))
-    if kind == "bot":
-        return "owner_bot" if who == str(bid or "") else "other"
-    return "persona_rule"
+    current = str(bid or "")
+    if any(
+        t.kind == "bot" and t.identity == current and usable_account(bid)
+        for t in rows
+    ):
+        return "owner_bot"
+    if any(t.kind == "persona" for t in rows):
+        return "persona_rule"
+    return "other"
 
 
 def group_route(
@@ -187,7 +216,7 @@ def group_route(
     open     -- group_targets is empty: no binding configured, keep old behaviour.
     owner    -- this role is the one bound to the group.
     other    -- another known role is bound; this one must stay quiet.
-    conflict -- more than one role claims the group: refuse instead of guessing.
+    conflict -- this role matches more than one rule for the group: refuse instead of guessing.
     unbound  -- bindings exist, but none mentions this group.
     """
     rows = parse_group_targets(raw)
@@ -201,11 +230,18 @@ def group_route(
     matches = exact or [row for row in entries if not row.instance]
     if not matches:
         return "other" if entries and not instance else "unbound"
-    if len(matches) != 1:
+    current = str(bid or "")
+    persona = str(persona_id or "")
+    owned = [
+        row for row in matches
+        if (row.kind == "bot" and row.identity == current and usable_account(bid))
+        or (row.kind == "persona" and persona and row.identity == persona)
+    ]
+    if not owned:
+        return "other"
+    if len(owned) != 1:
         return "conflict"
-    row = matches[0]
-    current = bid if row.kind == "bot" else persona_id
-    return "owner" if usable_account(bid) and row.identity == current else "other"
+    return "owner"
 
 
 # ---------------------------------------------------------------------------

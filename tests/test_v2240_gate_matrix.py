@@ -138,7 +138,6 @@ class GateMatrixTest(unittest.TestCase):
     def test_ordinary_reply_path_is_not_rewritten_or_injected(self):
         text = io.open(MAIN, encoding="utf-8").read()
         for forbidden in (
-            "@on_decorating_result",
             "engine.tidy_outgoing",
             "reply_echo_hint",
             "on_llm_request",

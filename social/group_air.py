@@ -86,6 +86,19 @@ async def maybe_interject(engine, event) -> bool:
         return False
     if not isinstance(group, dict):
         return False
+    # 群绑定优先于读空气：group_targets 配了但没绑给本角色的群，不参与插话，
+    # 也不先花一次模型判定；空表仍保持旧行为（谁都能主动）。
+    try:
+        binding_block = await engine._group_binding_block(bid, gid)
+    except Exception:
+        binding_block = ""
+    if binding_block:
+        try:
+            engine._m["group_air_skip_total"] = int(engine._m.get("group_air_skip_total", 0)) + 1
+            engine._note_decision(str(uid), "群读空气：不接（" + str(binding_block)[:40] + "）")
+        except Exception:
+            pass
+        return False
     try:
         sender_name = str(event.get_sender_name() or uid)
     except Exception:

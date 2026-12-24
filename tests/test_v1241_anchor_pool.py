@@ -222,8 +222,8 @@ class AnchorLevelCrossUserGuard(unittest.TestCase):
         )
         self.assertIn("anchor_used_for(", src)
         self.assertIn("anchor_repeat_cooldown_hours", src)
-        self.assertNotIn("_check_cross_user", src)
-        self.assertNotIn("recent_proactive_others", src)
+        self.assertIn("_check_cross_user", src)
+        self.assertIn("recent_proactive_others", src)
 
 
 class PressureGuard(unittest.TestCase):

@@ -90,6 +90,8 @@ from .anchors import (
 )
 from .verify import (
     _bigrams,
+    _check_cross_user,
+    _check_repeat,
     _check_same_event,
     _content_overlap,
     _content_run,
@@ -104,7 +106,7 @@ from .signals import FILE_NAME as SIGNALS_FILE_NAME, SignalsWriter
 from .style_profile import emoji_habit
 from .throttle import closeout_allows, closeout_state, throttle
 from .generator import MessageGenerator, grounded_claims
-from .persona import resolve_persona, resolve_persona_id
+from .persona import resolve_persona, resolve_persona_by_id, resolve_persona_id, resolve_persona_selection
 from .reasoning import (
     extract_cue,
     generate_reason,
@@ -120,6 +122,7 @@ from .reasoning import (
 from .state import (
     CONVERSATION_TRUNCATE_LENGTH,
     FLOW_UTTER_DONE_SECONDS,
+    PERSONA_UNSET,
     SocialState,
     _is_question_text,
     _norm_life_key,
@@ -165,8 +168,8 @@ HOT_CHAT_THRESHOLD = 900         # 十五分钟内还在聊，不插话（900 �
 ACTIVE_CHAT_GUARD_SECONDS = 300
 
 # 模拟主动触发的确认窗口：超过这个时间仍未收到真实出站确认，只标 timeout，
-# 不伪造 SENT、不退款重试（可能已排队，避免双发）。
-SIM_PENDING_TIMEOUT_SECONDS = 600.0
+# 不伪造 SENT；3 分钟内通常已完成真实出站，超时后回收 pending 并退回额度。
+SIM_PENDING_TIMEOUT_SECONDS = 180.0
 
 # v2.0.7（2026-11-04 事件循环卡顿）：_thread_pick 每轮遍历一个角色的全部用户，
 # 里面曾经对**每个**用户算一次「安静时段吃掉了多少秒」。468 个用户、302 个
@@ -2297,6 +2300,10 @@ class SocialEngine:
             except Exception as exc:  # 写不进去不影响启动
                 logger.warning(f"[proactive_social] 信号文件初始化失败: {exc}")
         logger.info(f"[proactive_social] 引擎启动，模式: {self.cfg.mode}")
+        try:
+            self._ensure_persona_migration()
+        except Exception as exc:
+            logger.warning(f"[proactive_social] 启动 persona 绑定迁移失败（首轮心跳会重试）: {exc}")
         # 启动即播种：读回会话库里的历史私聊对象 + 应用播种名单。放后台任务里跑，
         # 不阻塞插件加载（这段要扫 sqlite 全表）
         task = asyncio.create_task(self._seed_tick(force=True), name="social-seed")
@@ -2511,6 +2518,16 @@ class SocialEngine:
         instance = identity.session_instance(umo)
         if not instance:
             return None
+        persona_id = ""
+        if uid:
+            try:
+                binding = self.state.persona_binding(bid, uid, platform=instance)
+            except Exception:
+                binding = PERSONA_UNSET
+            if binding is not PERSONA_UNSET:
+                persona_id = str(binding or "")
+        if not persona_id:
+            persona_id = str(SocialEngine._core_persona_for_account(self, bid, instance, uid) or "")
         try:
             return memory_bridge.MemoryScope(
                 bot_id=str(bid),
@@ -2518,6 +2535,7 @@ class SocialEngine:
                 session_id=str(umo),
                 user_id=str(uid),
                 scope="private",
+                persona_id=persona_id,
             )
         except Exception:
             return None
@@ -2734,10 +2752,11 @@ class SocialEngine:
         return str(raw or "").strip()
 
     async def _forget_simulated_trigger_message(self, umo: str, trigger_text: str) -> bool:
-        """把模拟触发用的那条假用户消息从 AstrBot 会话历史里撤掉。
+        """把模拟触发用的假用户消息从 AstrBot 会话历史里撤掉。
 
-        只撤「与本次触发正文完全一致、且后面已经有助手回复」的最后一条 user 记录：
-        失败/不匹配都只少删一条，绝不碰真实用户消息。没有会话管理器时静默跳过。
+        撤掉所有「与本次触发正文完全一致、且后面已经有助手回复」的 user 记录：
+        旧实现只删最后一条，重试或连续注入会留下更早的假消息，后续主模型仍会
+        把它当成真实用户发言。没有会话管理器时静默跳过。
         """
         body = str(trigger_text or "").strip()
         if not body or not umo:
@@ -2768,19 +2787,18 @@ class SocialEngine:
             if not isinstance(loaded, list):
                 return False
             history = [m for m in loaded if isinstance(m, dict)]
-            hit = -1
-            for idx in range(len(history) - 1, -1, -1):
-                row = history[idx]
+            hits = []
+            for idx, row in enumerate(history):
                 if str(row.get("role") or "") != "user":
                     continue
                 if self._history_content_text(row.get("content")) != body:
                     continue
                 if any(str(r.get("role") or "") == "assistant" for r in history[idx + 1:]):
-                    hit = idx
-                break
-            if hit < 0:
+                    hits.append(idx)
+            if not hits:
                 return False
-            history.pop(hit)
+            for idx in reversed(hits):
+                history.pop(idx)
             await update(umo, cid, history=history)
             return True
         except asyncio.CancelledError:
@@ -2977,9 +2995,9 @@ class SocialEngine:
             pass
 
         try:
-            persona_id = await resolve_persona_id(self.context, umo, self.cfg)
+            persona_id = await SocialEngine._identity_persona(self, bid, umo, uid)
         except Exception:
-            persona_id = ""
+            persona_id = None
 
         with SocialEngine._account_scope(self, bid, identity.session_instance(umo), uid=uid,
                                          persona_id=persona_id):
@@ -3240,9 +3258,9 @@ class SocialEngine:
             return
         umo = _event_umo(event)
         try:
-            persona_id = await resolve_persona_id(self.context, umo, self.cfg)
+            persona_id = await SocialEngine._identity_persona(self, bid, umo, uid)
         except Exception:
-            persona_id = ""
+            persona_id = None
         with SocialEngine._account_scope(self, bid, identity.session_instance(umo), uid=uid,
                                          persona_id=persona_id):
             user = self.state.user(bid, uid)
@@ -3937,8 +3955,13 @@ class SocialEngine:
     @staticmethod
     def _verify_all_segments(segments, *, recent=(), called="", allow_short=False,
                              require_about_peer=False, msg_type="", species="", max_length=0,
-                             peer_context=(), peer_context_kind="private", now=0.0):
-        """Reject the complete draft if any final segment violates a hard boundary."""
+                             peer_context=(), peer_context_kind="private", now=0.0,
+                             cross_user=()):
+        """Reject the complete draft if any final segment violates a boundary.
+
+        Restores the soft content checks that had become dead code: same-user
+        repeat, same-event retelling, and (private path) cross-user duplication.
+        """
         if not segments:
             return "", "没有可发送的消息段"
         seen = set()
@@ -3955,6 +3978,16 @@ class SocialEngine:
             )
             if not passed:
                 return body, reason
+            repeat_why = _check_repeat(body, recent, msg_type=msg_type)
+            if repeat_why:
+                return body, repeat_why
+            event_why = _check_same_event(body, recent)
+            if event_why:
+                return body, event_why
+            if cross_user:
+                cross_why = _check_cross_user(body, cross_user)
+                if cross_why:
+                    return body, cross_why
             quality_why = conversation_quality.proactive_content_issue(
                 body, peer_context, now, group=(peer_context_kind == "group")
             )
@@ -4792,8 +4825,8 @@ class SocialEngine:
         """v3.0.2：这个群是不是绑给了本角色。空串 = 可以主动。
 
         group_targets 为空时保持旧行为（任何角色都能在群里主动）。配置了绑定
-        就只放行命中的角色；同一群被多条规则命中（冲突）时谁都不发——宁可这
-        次安静，也不要两个角色同时以为「这个群是我的」。
+        就只放行命中的角色；不同角色可以各自绑定同一个群，只有同一角色同时
+        命中多条规则时才按冲突处理，不猜也不发。
         """
         targets = getattr(self.cfg, "group_targets", None)
         if not targets:
@@ -4806,7 +4839,7 @@ class SocialEngine:
         persona_id = ""
         try:
             persona_id = str(
-                await resolve_persona_id(self.context, umo, self.cfg) or ""
+                await SocialEngine._identity_persona(self, bid, umo, "") or ""
             )
         except Exception as exc:
             logger.debug(f"[proactive_social] 群 {gid} 解析 persona 失败: {exc}")
@@ -5029,7 +5062,7 @@ class SocialEngine:
         if _targets:
             _pid = ""
             try:
-                _pid = str(await resolve_persona_id(self.context, umo, self.cfg) or "")
+                _pid = str(await SocialEngine._identity_persona(self, bid, umo, "") or "")
             except Exception as exc:
                 logger.debug(f"[proactive_social] 群闸自检解析 persona 失败: {exc}")
             try:
@@ -6100,6 +6133,77 @@ class SocialEngine:
             pass
         return ""
 
+    def _core_persona_for_account(self, bid: str, platform: str = "", uid: str = "") -> str:
+        """Resolve an account/platform persona from Core aliases without guessing."""
+        if uid:
+            record = SocialEngine._core_persona(self, bid, uid)
+            if record:
+                return record
+        try:
+            root = SocialEngine._read_core_root(self)
+            aliases = root.get("persona_role_aliases") if isinstance(root, dict) else None
+            raw = aliases.get(str(bid)) if isinstance(aliases, dict) else None
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                vals = [str(x) for x in raw if isinstance(x, str) and is_persona_role(x)]
+            elif isinstance(raw, str) and is_persona_role(raw):
+                vals = [raw]
+            else:
+                vals = []
+            if len(vals) == 1:
+                return vals[0]
+            if len(vals) > 1 and platform:
+                want = str(platform or "").strip().casefold()
+                for value in vals:
+                    label = value.split(":", 1)[1] if ":" in value else value
+                    if label.strip().casefold() == want:
+                        return value
+        except Exception:
+            pass
+        return ""
+
+    async def _identity_persona(self, bid: str, umo: str, uid: str = "") -> Optional[str]:
+        """Return the persona that owns this user's state.
+
+        None means no explicit choice and no known identity (preserve the
+        existing binding). An empty string means explicit no-persona. A
+        non-empty string is the persona id to bind.
+        """
+        try:
+            selection = await resolve_persona_selection(self.context, umo, self.cfg)
+        except Exception:
+            selection = None
+        if selection is not None:
+            return selection
+        if uid:
+            platform = identity.session_instance(umo)
+            try:
+                binding = self.state.persona_binding(bid, uid, platform=platform)
+            except Exception:
+                binding = PERSONA_UNSET
+            if binding is not PERSONA_UNSET:
+                return str(binding or "")
+        return SocialEngine._core_persona_for_account(
+            self, bid, identity.session_instance(umo), uid
+        ) or None
+
+    def _ensure_persona_migration(self) -> None:
+        if getattr(self, "_persona_migration_done", False):
+            return
+        self._persona_migration_done = True
+        migrate = getattr(getattr(self, "state", None), "migrate_persona_bindings", None)
+        if not callable(migrate):
+            return
+        try:
+            moved = migrate(
+                lambda bid, platform, uid: SocialEngine._core_persona_for_account(
+                    self, bid, platform, uid
+                )
+            )
+            if moved:
+                logger.info(f"[proactive_social] persona 绑定迁移完成：{moved} 条")
+        except Exception as exc:
+            logger.warning(f"[proactive_social] persona 绑定迁移失败: {exc}")
+
     def _core_route(self, bid: str, uid: str = ""):
         get_facade = getattr(self, "_core_facade", None)
         try:
@@ -6655,13 +6759,6 @@ class SocialEngine:
         auto 时如果 Core 给过她所在城市的偏移，写那个偏移而不是「本机」——原来一律
         写「本机」，宿主在 UTC 容器里时日志会把她的 23 点说成 15 点（审核 B-4）。
         """
-        raw = getattr(self.cfg, "timezone_offset", "")
-        try:
-            label = normalize_timezone(raw)
-        except Exception:
-            label = ""
-        if label and label != TIMEZONE_AUTO:
-            return label
         offset = None
         try:
             if bool(getattr(self.cfg, "use_core_clock", True)):
@@ -6673,6 +6770,13 @@ class SocialEngine:
                 return format_utc_offset(int(offset))
             except Exception:
                 return "本机"
+        raw = getattr(self.cfg, "timezone_offset", "")
+        try:
+            label = normalize_timezone(raw)
+        except Exception:
+            label = ""
+        if label and label != TIMEZONE_AUTO:
+            return label
         return "本机"
 
     def _single_bot_id(self) -> str:
@@ -6704,20 +6808,23 @@ class SocialEngine:
     def _moment_of(self, bid: str, now: float) -> datetime:
         """她那里现在是几点。
 
-        优先级（v2.1.1）：面板上配的时区 → Core 给的她所在城市偏移 → 本机时间。
-        前两条都不受容器时区影响；注意 offset 可能为 0（如伦敦/UTC+0 城市），
-        不能拿 0 当「没 Core」——只有 None 才退本机。
+        优先级：use_core_clock 开启时 Core 给的她所在城市偏移（按角色/实例）
+        → 面板上配的时区（旧行为/回退）→ 本机时间。多角色部署里不同角色
+        的时区可能不同（如露娜 UTC+8、其他 UTC+2），不能用面板时区一刀切。
+        注意 offset 可能为 0（如伦敦/UTC+0 城市），不能拿 0 当「没 Core」。
         """
         return city_now(now, self._clock_offset_for(bid))
 
     def _clock_offset_for(self, bid: str) -> Optional[int]:
         """本角色用的时区偏移（分钟）；None 表示没有可参考的时区，用本机时间。"""
-        tz = self._plugin_tz_offset()
-        if tz is not None:
-            return tz
-        if not self.cfg.use_core_clock:
-            return None
-        return self._city_offset.get(SocialEngine._clock_key(self, bid))
+        if bool(getattr(self.cfg, "use_core_clock", True)):
+            try:
+                offset = self._city_offset.get(SocialEngine._clock_key(self, bid))
+            except Exception:
+                offset = None
+            if offset is not None:
+                return offset
+        return self._plugin_tz_offset()
 
     def _refresh_clocks(self) -> None:
         """Update each account's clock; an ambiguous role has no Core clock."""
@@ -6794,10 +6901,15 @@ class SocialEngine:
         raw_rule = getattr(self.cfg, "special_care_targets", None)
         if not raw_rule or not getattr(self.cfg, "special_care_enabled", True):
             return hits, notes
-        users = self.state.bot(bid).get("users", {}) or {}
-        if not isinstance(users, dict):
+        all_iter = getattr(self.state, "iter_all_users", None)
+        if callable(all_iter):
+            users = [(uid, u) for _b, _p, uid, u, _persona in all_iter(bid=bid)]
+        else:
+            raw_users = self.state.bot(bid).get("users", {}) or {}
+            users = list(raw_users.items()) if isinstance(raw_users, dict) else []
+        if not users:
             return hits, notes
-        for uid, u in users.items():
+        for uid, u in users:
             _uid = str(uid or "")
             if not _uid or not isinstance(u, dict) or not u.get("umo"):
                 continue
@@ -6916,7 +7028,24 @@ class SocialEngine:
         谁想说的念头真攒起来了就轮到谁。在意程度（interest）把好感度、聊过多少、对
         方接不接话、被冷落几次合到一个数里，所以不同人的节奏天然不同。
         """
-        users = self.state.bot(bid).get("users", {})
+        all_iter = getattr(self.state, "iter_all_users", None)
+        if callable(all_iter):
+            users = [(uid, u) for _b, _p, uid, u, _persona in all_iter(bid=bid)]
+            # Preserve corrupt non-dict account entries so they are counted as
+            # per-user errors instead of silently disappearing from the view.
+            try:
+                raw_users = self.state.bot(bid).get("users", {})
+                known_uids = {uid for uid, _u in users}
+                if isinstance(raw_users, dict):
+                    users.extend(
+                        (uid, value) for uid, value in raw_users.items()
+                        if uid not in known_uids and not isinstance(value, dict)
+                    )
+            except Exception:
+                pass
+        else:
+            raw_users = self.state.bot(bid).get("users", {})
+            users = list(raw_users.items()) if isinstance(raw_users, dict) else []
         if not users:
             return []
 
@@ -6951,7 +7080,7 @@ class SocialEngine:
         self._directed_notes[bid] = list(_directed_notes)
 
         ready: List[Tuple[str, Dict[str, Any], float]] = []
-        for uid, u in users.items():
+        for uid, u in users:
             # 一个用户坏掉不能带走这一轮里其它用户。下面的每一步都在读/写这个人的
             # 持久化字段（settle_pending / decay_streak / interest_level / settle），
             # 而 state.json 里的字段可能被手改或跨版本迁移写坏；`u` 本身甚至可能是
@@ -8308,6 +8437,8 @@ class SocialEngine:
 
     def _account_scope(self, bid: str, instance: str, **kwargs: Any):
         """Task-local state address; awaiting a provider never changes it."""
+        if "persona_id" in kwargs and kwargs["persona_id"] is None:
+            kwargs.pop("persona_id")
         scope = getattr(getattr(self, "state", None), "user_scope", None)
         return scope(bid, instance, **kwargs) if callable(scope) else nullcontext()
 
@@ -8431,7 +8562,11 @@ class SocialEngine:
         if route == "conflict":
             return "care_target_conflict", "定向特别关心配置冲突，不猜由哪个角色开口"
         if route == "other":
-            return "care_target_other", "定向特别关心由其他账号或人格负责"
+            # Other roles may be special care for this user without blocking
+            # this role from normal proactive routing. Exclusive ownership is
+            # opt-in via special_care_exclusive.
+            if bool(getattr(getattr(self, "cfg", None), "special_care_exclusive", False)):
+                return "care_target_other", "定向特别关心由其他账号或人格负责"
         return "", ""
 
     def _live_private_user(self, bid: str, uid: str) -> Optional[Dict[str, Any]]:
@@ -9846,6 +9981,15 @@ class SocialEngine:
         在该会话里本来就在用的人格，插件不再插手。
         """
         try:
+            persona_id = await SocialEngine._identity_persona(self, bid, umo) if bid else None
+            if persona_id == "":
+                return "", ""
+            if persona_id:
+                name, prompt = await resolve_persona_by_id(self.context, persona_id)
+                if name or prompt:
+                    if bid:
+                        self._last_persona[bid] = name
+                    return name, prompt
             name, prompt = await resolve_persona(self.context, umo, self.cfg)
         except Exception as e:
             if throttle.allow(f"persona.read.{bid or '-'}"):
@@ -9962,6 +10106,9 @@ class SocialEngine:
                     f"[proactive_social] 本轮刷新时区失败（沿用上次时区）: {exc}"
                     + throttle.summary("core.refresh_clocks")
                 )
+        migrate = getattr(self, "_ensure_persona_migration", None)
+        if callable(migrate):
+            migrate()
         self._round_skips = {}
         self._round_skip_samples = {}
         self._round_review = {}
@@ -11046,9 +11193,14 @@ class SocialEngine:
             if not self._pending_matches(pending, meta):
                 return
             body = str(text or "").strip()
-            pending["generation"] = "ok" if body else "empty"
-            pending["generation_at"] = self._time()
-            pending["state"] = "generated" if body else "generation_empty"
+            if simulated_message.is_silent_text(body):
+                pending["generation"] = "silent"
+                pending["generation_at"] = self._time()
+                pending["state"] = "silent_generated"
+            else:
+                pending["generation"] = "ok" if body else "empty"
+                pending["generation_at"] = self._time()
+                pending["state"] = "generated" if body else "generation_empty"
             self.state.mark_dirty()
         except Exception as exc:
             logger.debug(f"[proactive_social] 模拟生成状态记录失败: {exc}")
@@ -11058,10 +11210,15 @@ class SocialEngine:
         moment = self._time() if now is None else float(now)
         marked = 0
         try:
-            users = list(self.state.iter_users())
+            all_iter = getattr(self.state, "iter_all_users", None)
+            users = list(all_iter()) if callable(all_iter) else list(self.state.iter_users())
         except Exception:
             return 0
-        for bid, _platform, uid, user in users:
+        for row in users:
+            if len(row) == 5:
+                bid, _platform, uid, user, _persona = row
+            else:
+                bid, _platform, uid, user = row
             if not isinstance(user, dict):
                 continue
             pending = user.get("pending_simulated")
@@ -11080,6 +11237,17 @@ class SocialEngine:
             if str(pending.get("send") or "") != "confirmed":
                 pending["send"] = "unknown"
             marked += 1
+            # 超时后不把这条 pending 留在原地：留下 last_simulated_timeout 供
+            # 面板/诊断查看，同时退回刚占掉的小时额度，避免一次失败长期吃配额。
+            try:
+                user["last_simulated_timeout"] = dict(pending)
+                user.pop("pending_simulated", None)
+            except Exception:
+                pass
+            try:
+                self._hourly_refund(bid, uid)
+            except Exception as exc:
+                logger.debug(f"[proactive_social] 模拟超时退款失败: {exc}")
             # 超时也把假用户消息从 AstrBot 会话历史里撤掉：它留在历史里会被后续
             # 主模型当成用户真说过的话，污染上下文。
             _umo = str(pending.get("umo") or user.get("umo") or "")
@@ -11120,9 +11288,9 @@ class SocialEngine:
             meta = {}
         now = self._time()
         try:
-            persona_id = await resolve_persona_id(self.context, umo, self.cfg)
+            persona_id = await SocialEngine._identity_persona(self, bid, umo, uid)
         except Exception:
-            persona_id = ""
+            persona_id = None
         with SocialEngine._account_scope(
             self, bid, identity.session_instance(umo), uid=uid, persona_id=persona_id
         ):
@@ -11160,6 +11328,14 @@ class SocialEngine:
             except Exception as exc:
                 logger.warning(f"[proactive_social] 模拟主动消息记账失败: {exc}")
                 return
+            # 模拟路径不经过 legacy 的发送尾段，这里补写长期记忆；
+            # 与 legacy 一样是后台任务，失败只留日志，不影响已确认的出站。
+            try:
+                self._remember_proactive(
+                    umo, uid, text, now, about=summary[:60], bid=bid
+                )
+            except Exception as exc:
+                logger.debug(f"[proactive_social] 模拟主动消息写回记忆排队失败: {exc}")
             # 记账成功即消费待确认标记；重复回调到这里会因没有 pending 被跳过。
             try:
                 pending["generation"] = "ok" if str(text or "").strip() else "empty"
@@ -11232,6 +11408,105 @@ class SocialEngine:
 
 
 
+
+    async def decorate_simulated_outgoing(self, event: Any) -> bool:
+        """发送前拦下模拟主动链路里的不打扰标记。
+
+        主模型在模拟链路里判断此刻不该打扰时只回 [[ASO_SILENT]]。这里在
+        on_decorating_result 阶段清空结果，让 AstrBot 不发送任何内容，同时
+        回收待确认标记、退回小时额度并清理假用户消息。
+        """
+        if not simulated_message.event_extra(event, simulated_message.SIM_EXTRA):
+            return False
+        try:
+            result = event.get_result()
+        except Exception:
+            result = None
+        text = ""
+        try:
+            if result is not None:
+                getter = getattr(result, "get_plain_text", None)
+                if callable(getter):
+                    text = str(getter() or "")
+                else:
+                    chain = getattr(result, "chain", None) or []
+                    parts = []
+                    for comp in chain:
+                        part = getattr(comp, "text", None)
+                        if part is None and isinstance(comp, dict):
+                            part = comp.get("text")
+                        if part:
+                            parts.append(str(part))
+                    text = "".join(parts)
+        except Exception:
+            text = ""
+        if not simulated_message.is_silent_text(text):
+            return False
+        try:
+            clear = getattr(event, "clear_result", None)
+            if callable(clear):
+                clear()
+            else:
+                setter = getattr(event, "set_result", None)
+                if callable(setter):
+                    setter(None)
+        except Exception as exc:
+            logger.warning(f"[proactive_social] 清空不打扰标记失败: {exc}")
+        bid = self._get_bot_id(event)
+        uid = self._get_sender_id(event)
+        umo = _event_umo(event)
+        meta = simulated_message.event_extra(event, simulated_message.SIM_META, {}) or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        try:
+            persona_id = await SocialEngine._identity_persona(self, bid, umo, uid)
+        except Exception:
+            persona_id = None
+        with SocialEngine._account_scope(
+            self, bid, identity.session_instance(umo), uid=uid, persona_id=persona_id
+        ):
+            try:
+                user = self.state.user(bid, uid)
+            except Exception:
+                user = {}
+            pending = user.get("pending_simulated") if isinstance(user, dict) else None
+            if isinstance(pending, dict) and self._pending_matches(pending, meta):
+                trigger_text = str(pending.get("message_text") or "").strip()
+                try:
+                    user.pop("pending_simulated", None)
+                except Exception:
+                    pass
+                try:
+                    self._hourly_refund(bid, uid)
+                except Exception as exc:
+                    logger.debug(f"[proactive_social] 不打扰退款失败: {exc}")
+                try:
+                    self._delivery_record(bid, uid, "skipped", self._time())
+                except Exception:
+                    pass
+                try:
+                    self._m["sim_skipped_total"] = int(self._m.get("sim_skipped_total", 0)) + 1
+                    self._m["last_sim_skip"] = self._time()
+                except Exception:
+                    pass
+                try:
+                    self.state.mark_dirty()
+                except Exception:
+                    pass
+                try:
+                    self._note_decision(str(uid), "这次不打扰（主模型选择沉默）")
+                except Exception:
+                    pass
+                if trigger_text and umo:
+                    try:
+                        task = asyncio.create_task(
+                            self._forget_simulated_trigger_message_later(umo, trigger_text)
+                        )
+                        self._bg_tasks.add(task)
+                        task.add_done_callback(self._bg_tasks.discard)
+                    except Exception as exc:
+                        logger.debug(f"[proactive_social] 排不打扰清理任务失败: {exc}")
+        return True
 
     def _track_aggression(
         self,
@@ -13849,15 +14124,17 @@ class SocialEngine:
         self.state.mark_dirty()
 
     def _schedule_burst(self, bid: str, uid: str, rest: List[str],
-                        waits: List[float], sent_ts: float) -> None:
+                        waits: List[float], sent_ts: float, about: str = "") -> None:
         """把连发的后续几条挂成后台任务，不阻塞主循环与命令回显。"""
-        task = asyncio.create_task(self._send_burst_followup(bid, uid, rest, waits, sent_ts))
+        task = asyncio.create_task(
+            self._send_burst_followup(bid, uid, rest, waits, sent_ts, about=about)
+        )
         self._burst_tasks.add(task)
         task.add_done_callback(self._burst_tasks.discard)
 
     async def _send_burst_followup(
         self, bid: str, uid: str, rest: List[str],
-        waits: List[float], sent_ts: float,
+        waits: List[float], sent_ts: float, about: str = "",
     ) -> None:
         """按该 Bot 分段设置的间隔逐条补发剩余段；对方回话或插件停止则停下。
 
@@ -13920,6 +14197,9 @@ class SocialEngine:
                 self.state.record_outgoing(
                     bid, uid, text, count_proactive=False,
                     store_text=self.cfg.store_message_text,
+                )
+                self._remember_proactive(
+                    umo, uid, text, self._time(), about=about, bid=bid
                 )
                 self._persist_proactive_to_history(bid, uid, umo, text)
                 await self._persist_state()

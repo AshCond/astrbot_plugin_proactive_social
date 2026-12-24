@@ -1739,7 +1739,10 @@ _DIALOGUE_PROVENANCE_RULE = (
 )
 
 
-def _dialogue_lines(rows: Any, limit: int, chars: int, *, own: str, peer: str) -> List[str]:
+def _dialogue_lines(
+    rows: Any, limit: int, chars: int, *, own: str, peer: str,
+    clock_offset: Optional[int] = None,
+) -> List[str]:
     if not isinstance(rows, (list, tuple)) or limit <= 0:
         return []
     labels = {"in": peer, "out": own}
@@ -1761,7 +1764,14 @@ def _dialogue_lines(rows: Any, limit: int, chars: int, *, own: str, peer: str) -
                 continue
         text = _quote_text(raw_text, chars)
         if text:
-            lines.append(f"  {label}：{text}")
+            stamp = ""
+            try:
+                ts = float(row.get("ts") or 0.0)
+                if ts > 0:
+                    stamp = city_now(ts, clock_offset).strftime("%m-%d %H:%M")
+            except Exception:
+                stamp = ""
+            lines.append(f"  {label}（{stamp}）：{text}" if stamp else f"  {label}：{text}")
     return lines
 
 
@@ -2697,6 +2707,7 @@ class MessageGenerator:
 
         dialogue_lines = _dialogue_lines(
             (target or {}).get("conversation"), 6, 80, own="你", peer="TA",
+            clock_offset=clock_offset,
         )
         if dialogue_lines:
             parts.extend([
@@ -3304,7 +3315,9 @@ class MessageGenerator:
                 m for m in (target.get("conversation") or [])
                 if isinstance(m, dict) and str(m.get("text") or "").strip()
             ]
-            tail = _dialogue_lines(conv, 2, 40, own="你", peer="TA")
+            tail = _dialogue_lines(
+                conv, 2, 40, own="你", peer="TA", clock_offset=clock_offset,
+            )
             conv_text = (
                 "【上文含露骨内容，已折叠。只剩下最近这一轮的语气参照：】\n"
                 + "\n".join(tail)

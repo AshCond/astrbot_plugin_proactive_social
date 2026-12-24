@@ -28,8 +28,10 @@ from typing import Any, Dict, List, Optional, Sequence
 
 __all__ = ["life_cues", "life_enabled", "LIFE_DAILY_MAX"]
 
-# 开关：想彻底关掉就改成 False（不改配置结构，避免旧配置升级时多一个必填项）
-LIFE_ENABLED = True
+# 默认关闭：这里的句子是随机模板，不是她真实经历的事。把它们喂给模型会被当成
+# 事实说出来（「刚醒/粥糊了/路上看见猫」），正是「编造生活」的根因；只有明确接受
+# 这种模板生活线时才在测试或实验里打开。
+LIFE_ENABLED = False
 # 每人每天最多产出几条生活由头。真人闲聊里「我今天……」一天说一两次就够，
 # 每轮都带一句会变成流水账。
 LIFE_DAILY_MAX = 2

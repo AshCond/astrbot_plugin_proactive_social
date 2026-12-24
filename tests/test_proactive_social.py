@@ -3023,12 +3023,12 @@ class TestCrossUserCollision(unittest.TestCase):
         got = [t for _w, t in st.recent_proactive_others("b1", "me", self.clock, hours=2.0)]
         self.assertEqual(got, ["较近", "较早"])
 
-    def test_engine_does_not_compare_other_recipients(self):
+    def test_engine_compares_other_recipients(self):
         src = _engine_source_text()
         self.assertIn("anchor_used_for(", src)
         self.assertIn("anchor_repeat_cooldown_hours", src)
-        self.assertNotIn("_check_cross_user", src)
-        self.assertNotIn("recent_proactive_others", src)
+        self.assertIn("_check_cross_user", src)
+        self.assertIn("recent_proactive_others", src)
 
     def test_same_user_anchor_cooldown_default(self):
         cfg = SocialConfig()

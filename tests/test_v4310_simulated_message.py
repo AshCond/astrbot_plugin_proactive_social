@@ -201,6 +201,45 @@ class GroupAirTest(unittest.TestCase):
         self.assertTrue(ev.is_at_or_wake_command)
         self.assertTrue(ev.get_extra(simulated_message.GROUP_AIR_EXTRA))
 
+    def test_group_binding_blocks_interjection_before_model(self):
+        called = []
+
+        class Engine:
+            cfg = types.SimpleNamespace(
+                group_air_enabled=True, allow_group_chat=True, group_air_gap_seconds=60
+            )
+            state = types.SimpleNamespace(
+                known_bot_ids=lambda: set(),
+                is_group_blocked=lambda *a: False,
+                group=lambda *a: {},
+                bot=lambda *a: {},
+            )
+            generator = types.SimpleNamespace()
+            _m = {}
+
+            def _detect_is_group(self, event): return True
+            def _group_allowed(self): return True
+            def _get_bot_id(self, event): return "bot1"
+            def _get_group_id(self, event): return "g1"
+            def _get_sender_id(self, event): return "u1"
+            def _time(self): return 1000.0
+            def _moment_of(self, bid, now):
+                import datetime
+                return datetime.datetime(2026, 1, 1, 12, 0)
+            def _group_daily_exhausted(self, bid, today): return False
+            async def _group_binding_block(self, bid, gid):
+                return "群 g1 绑定给了别的角色，本角色在群里只回话不主动"
+            async def group_interject_decision(self, **kwargs):
+                called.append(kwargs)
+                return {"reply": True, "why": "不应该走到模型"}
+
+        ev = _FakeEvent()
+        ok = asyncio.run(group_air.maybe_interject(Engine(), ev))
+        self.assertFalse(ok)
+        self.assertEqual(called, [], "绑定不匹配时不能先花一次模型判定")
+        self.assertFalse(ev.is_wake)
+        self.assertFalse(ev.is_at_or_wake_command)
+
     def test_no_decision_does_not_wake(self):
         class Engine:
             cfg = types.SimpleNamespace(
