@@ -342,10 +342,29 @@ def _intimacy_meta() -> Dict[str, Any]:
         "msg_type_desc": "想问对方一句「今晚可不可以」这类的事",
         "style_hint": (
             "试探着、带点不好意思地问一句，别露骨、别像通知；"
-            "对方要是不愿意就当没这回事，别追、别闹。"
+            "只问这一次，发出后等对方回应。对方要是不愿意就当没这回事，"
+            "别追、别闹；对方没回也不追问。"
+        ),
+    }
+
+
+def _intimacy_followup_meta(u: Dict[str, Any]) -> Dict[str, Any]:
+    """「上次邀请没回音」的收手句：不是新的性邀请，只是把话收回来。"""
+    name = str(u.get("name") or u.get("call_name") or "").strip()
+    target = name or "你"
+    return {
+        "msg_type": "intimacy_no_reply",
+        "intent": "intimacy_no_reply",
+        "msg_type_desc": "上次邀请没等到回应，她决定先收手，下次再约",
+        "style_hint": (
+            "轻松地收回来，不质问、不施压；可以说“算了，你都没回我，"
+            f"下次再约你{target}”。不要写成新的性邀请，也不要让对方现在必须答复。"
         ),
     }
 WEEKEND_MOOD_BOOST = 1.25      # 周末人更松，想说话多一点
+
+# 性邀请发出后等对方明确接受/拒绝的窗口；超时按“没回音”处理，不重复发。
+INTIMACY_PENDING_SECONDS = 12 * 3600.0
 
 # 发送前最终检查
 FINAL_CHECK_GAP_SECONDS = 120
@@ -832,6 +851,7 @@ def _ccb_present(data: Any) -> bool:
     for key in (
         "ccb_stage", "ccb_satisfy", "ccb_last_at", "ccb_turns",
         "ccb_done_count", "ccb_aftercare_until",
+        "ccb_invite_at", "ccb_invite_pending",
     ):
         if data.get(key) is not None:
             return True
@@ -3109,6 +3129,11 @@ class SocialEngine:
 
             # 记录/更新 umo（主动发送目标，始终跟随最近一次会话来源）
             u = self.state.user(bid, uid)
+            # 她发出的性邀请：用户这条明确接受/拒绝时清掉等待；含糊话继续等。
+            try:
+                SocialEngine._note_intimacy_reply(self, bid, uid, u, msg, self._time())
+            except Exception as exc:
+                logger.debug(f"[proactive_social] 处理邀请回应失败（{uid}）：{exc}")
             # 社交运行时：收到回复 → 等待/未回状态转回，记录「松一口气」。
             mind_integration.note_reply(self, bid, uid, u, msg, self._time())
             # v4.4.0：48 小时内主动消息/追问之后对方第一次回复 → 挂起等待模型复核
@@ -10220,6 +10245,9 @@ class SocialEngine:
 
         # 「想要了」：只对真的做过色色、且此刻欲望涨上来的人主动问一句（见 _intimacy_pick）
         intimacies: List[Tuple[str, str, Dict[str, Any]]] = []
+        # 上次邀请没回音：她决定先收手，下次再约。这条不是新的性邀请，而是
+        # 一句“算了，你都没回我，下次再约你XX”，不重复挂起。
+        intimacy_followups: List[Tuple[str, str, Dict[str, Any]]] = []
         # Candidate and body lookups are scoped even when the same bot ID is on two instances.
         candidate_scopes: Dict[Tuple[str, str, str], str] = {}
         bodies: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -10274,7 +10302,10 @@ class SocialEngine:
                         promises.append((bid, uid, u, about))
 
                     for uid, u in self._intimacy_pick(bid, now, bodies.get((bid, instance)), core_root):
-                        intimacies.append((bid, uid, u))
+                        if u.get("_intimacy_followup"):
+                            intimacy_followups.append((bid, uid, u))
+                        else:
+                            intimacies.append((bid, uid, u))
                     ready = self.settle_minds(bid, now, self._moment_of(bid, now), core_root, bot_state)
                     # v3.1.1：这一轮只要定向池里有人，就**只**从池子里挑——一轮一条，
                     # 普通榜不补发（否则「我指定的那个人」又被念头 4.00 的别人截胡）。
@@ -10417,12 +10448,13 @@ class SocialEngine:
         self._m["last_ready"] = len(anchored) + len(greets)
         self._m["last_candidate"] = (len(anchored) + len(greets) + len(threads)
                                      + len(loops) + len(promises) + len(closers)
-                                     + len(intimacies) + len(impulses)
-                                     + len(reports))
+                                     + len(intimacies) + len(intimacy_followups)
+                                     + len(impulses) + len(reports))
 
         # No private candidates this round; still run group-level checks below.
         if not greets and not anchored and not threads and not loops and not closers \
-                and not promises and not intimacies and not impulses and not reports:
+                and not promises and not intimacies and not intimacy_followups \
+                and not impulses and not reports:
             _why = ""
             if self._round_skips:
                 _why = "（这一轮被跳过的原因：" + "、".join(
@@ -10887,9 +10919,46 @@ class SocialEngine:
 
 
 
+        # 「想要了」：只对真的做过色色、且此刻欲望涨上来的人主动问一句（见 _intimacy_pick）
+        # 上次邀请没回音的那条排在性邀请之前：先把“算了”说完，别又发一条新的。
+        def _intimacy_followup_post(_bid: str, _uid: str) -> None:
+            try:
+                _u = self.state.user(_bid, _uid)
+                _u["intimacy_no_reply"] = False
+                _u["intimacy_no_reply_sent_at"] = now
+                self.state.mark_dirty()
+            except Exception as e:
+                logger.debug(f"[proactive_social] 记邀请未回跟进失败（{_uid}）：{e}")
+
+        for bid, uid, u in intimacy_followups:
+            if budget.get(bid, 0) <= 0 or SocialEngine._route_reason(self, bid, uid, u)[0]:
+                continue
+            jobs.append(job_of(
+                bid, uid, u, 0.0,
+                (
+                    "上次的邀请没等到回应，她决定先收手",
+                    _intimacy_followup_meta(u),
+                ),
+                "邀请未回：算了，下次再约",
+                post=lambda _b=bid, _u=uid: _intimacy_followup_post(_b, _u),
+            ))
+
         # 「想要了」：只对真的做过色色、且此刻欲望涨上来的人主动问一句（可不可以）。
         def _intimacy_post(_bid: str, _uid: str) -> None:
-            self.state.user(_bid, _uid)["intimacy_asked_at"] = now
+            _u = self.state.user(_bid, _uid)
+            _u["intimacy_asked_at"] = now
+            _u["intimacy_pending"] = True
+            _u["intimacy_pending_at"] = now
+            _u["intimacy_reply"] = ""
+            _u["intimacy_reply_at"] = 0.0
+            _u["intimacy_no_reply"] = False
+            _u["intimacy_no_reply_at"] = 0.0
+            # 先让 CCB 进入“等待对方回应”的 PROPOSED；她自己的意愿在
+            # ccb_invite 里已先查过，不愿意会返回 declined。
+            try:
+                SocialEngine._core_invite_intimacy(self, _bid, _uid, now)
+            except Exception as e:
+                logger.debug(f"[proactive_social] CCB 邀请登记失败（{_uid}）：{e}")
             self.state.mark_dirty()
 
         for bid, uid, u in intimacies:
@@ -13025,6 +13094,7 @@ class SocialEngine:
 
         「做过色色」是硬门槛（ccb_done_count>0）——填 ID 不够，好感高也不够；
         「欲望涨上来」是当下状态——有过亲密史也不免检，否则一旦有过就变成一直触发。
+        发出后进入等待：不回不重复发，明确接受/拒绝后由 observe 清掉。
         """
         out: List[Tuple[str, Dict[str, Any]]] = []
         for uid, u in self.state.bot(bid).get("users", {}).items():
@@ -13042,6 +13112,29 @@ class SocialEngine:
                     continue
             except Exception:
                 pass
+            # 上次邀请没回音：先发一句收手，不重复发新的性邀请。
+            if u.get("intimacy_no_reply"):
+                try:
+                    if (now - _num(u.get("intimacy_no_reply_at", 0.0) or 0.0)) >= 0:
+                        if not self.gate_reason(bid, uid, u, now, body):
+                            u2 = dict(u)
+                            u2["_intimacy_followup"] = True
+                            out.append((uid, u2))
+                except Exception:
+                    pass
+                continue
+            # 已发出邀请、还在等回应：不重复发。
+            if u.get("intimacy_pending"):
+                # 超过等待窗没有明确接受/拒绝：记为没回音，下一轮由收手句处理。
+                pending_at = _num(u.get("intimacy_pending_at", 0.0) or 0.0)
+                if pending_at > 0 and (now - pending_at) > INTIMACY_PENDING_SECONDS:
+                    u["intimacy_pending"] = False
+                    u["intimacy_reply"] = "no_reply"
+                    u["intimacy_reply_at"] = now
+                    u["intimacy_no_reply"] = True
+                    u["intimacy_no_reply_at"] = now
+                    self.state.mark_dirty()
+                continue
             try:
                 if self.gate_reason(bid, uid, u, now, body):
                     continue
@@ -13084,6 +13177,16 @@ class SocialEngine:
             except (TypeError, ValueError):
                 done = 0.0
             if done <= 0:
+                continue
+            # 她自己的意愿：社交层在生成前先看 CCB 的 self_consent，避免
+            # “发了又拒绝”。拿不到 invite_ready（老 Core）时不在这里拦。
+            try:
+                _facade = self._core_facade()
+                _route = SocialEngine._core_route(self, bid, uid)[1]
+                _idata = core_facade.intimacy(_facade, _route.role_id, str(uid)) if _route.role_id else {}
+            except Exception:
+                _idata = {}
+            if isinstance(_idata, dict) and _idata.get("invite_ready") is False:
                 continue
             rise = float(getattr(self.cfg, "intimacy_libido_rise", 6.0) or 6.0)
             if (lib - base_lib) < rise:
@@ -15243,6 +15346,46 @@ class SocialEngine:
         if core_facade.has_capability(facade, "intimacy"):
             return "Core 门面具备 intimacy 能力（能按需读到场景 / 亲近欲）"
         return "Core 门面没有 intimacy 能力（Core < 2.28.6），只能读 state.json 的静态字段"
+
+    def _core_invite_intimacy(self, bid: str, uid: str, now: float) -> None:
+        """把“已发出邀请”登记到 CCB：PROPOSED 等待对方明确回应。"""
+        try:
+            facade = self._core_facade()
+        except Exception:
+            facade = None
+        if facade is None:
+            return
+        try:
+            _, route = SocialEngine._core_route(self, bid, uid)
+            fn = getattr(facade, "invite_intimacy", None)
+            if callable(fn) and route.role_id:
+                fn(route.role_id, str(uid), now=now)
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 邀请登记失败（{uid}）：{exc}")
+
+    def _note_intimacy_reply(self, bid: str, uid: str, u: Dict[str, Any], msg: str, now: float) -> None:
+        """用户回复了“要不要”的邀请：明确接受/拒绝才清 pending，含糊话继续等。"""
+        if not isinstance(u, dict) or not u.get("intimacy_pending"):
+            return
+        text = str(msg or "").strip()
+        if not text:
+            return
+        refuse_words = ("不要", "不行", "不想", "不要了", "算了", "拒绝", "改天", "下次吧", "没空", "别")
+        accept_words = ("可以", "好啊", "好呀", "行", "来吧", "愿意", "当然", "那就来", "嗯好", "要")
+        if any(w in text for w in refuse_words):
+            u["intimacy_pending"] = False
+            u["intimacy_reply"] = "refused"
+            u["intimacy_reply_at"] = now
+            u["intimacy_asked_at"] = now
+            self.state.mark_dirty()
+            return
+        if any(w in text for w in accept_words):
+            u["intimacy_pending"] = False
+            u["intimacy_reply"] = "accepted"
+            u["intimacy_reply_at"] = now
+            self.state.mark_dirty()
+            return
+        # 含糊/没接这茬：保留 pending，继续等明确回应。
 
     def _ccb_want_line(self, bid: str, uid: str) -> str:
         """Core 门面给的「她这会儿想不想」（只有 ccb_proactive 开着才有那句）。
