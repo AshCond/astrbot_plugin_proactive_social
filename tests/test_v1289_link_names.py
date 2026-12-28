@@ -559,7 +559,7 @@ class BondLineNameTest(unittest.TestCase):
             "_attention": 80,
             "_label": "有点黏人",
         })
-        self.assertIn("TA这会儿的状态是心情很好", text)
+        self.assertIn("你这会儿的状态是心情很好", text)
         self.assertNotIn("你挺在意这个人", text)
         self.assertIn("有点黏人", text)
 

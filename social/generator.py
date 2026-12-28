@@ -962,6 +962,35 @@ def _intimacy_fact_line(target: Dict[str, Any]) -> str:
     return ""
 
 
+def _emotion_state_line(target: Dict[str, Any]) -> str:
+    """她自己的情绪（门面 brief.emotion）→ 一行底色；拿不到就不出。
+
+    与 `_relationship_line` 分开：那是关系定位，这是她此刻的内心状态。
+    主动消息按这个心情说话，但不要报出情绪词或复述本条。
+    """
+    emo = target.get("_emotion_state")
+    if not isinstance(emo, dict) or not bool(emo.get("available")):
+        return ""
+    dominant = emo.get("dominant") if isinstance(emo.get("dominant"), dict) else {}
+    word = str(dominant.get("word") or "").strip()
+    if not word:
+        return ""
+    bits = [f"主导是{word}"]
+    for key, label in (("mixed", "夹杂"), ("slight", "微带")):
+        row = emo.get(key)
+        if isinstance(row, dict):
+            other = str(row.get("word") or "").strip()
+            if other:
+                bits.append(f"{label}{other}")
+    tone = str(emo.get("tone") or "").strip()
+    if tone:
+        bits.append(f"语气倾向：{tone}")
+    pad = str(emo.get("pad_label") or "").strip()
+    if pad and pad != "平和":
+        bits.append(f"底色：{pad}")
+    return "【你自己的情绪·只作底色，不要报出情绪词或复述本条】" + "；".join(bits) + "。"
+
+
 def _relationship_line(target: Dict[str, Any]) -> str:
     """把好感/攻击性那几个数翻成一句她对 TA 的态度。
 
@@ -1090,7 +1119,7 @@ def _relationship_line(target: Dict[str, Any]) -> str:
         if a <= 34:
             bits.append("对TA态度偏冷淡，说话简短客气")
         elif a >= 72:
-            bits.append("对TA比较亲近，语气自然温和")
+            bits.append("对TA比较亲近，底子是在意的")
     # 她会记仇——但要有三道限，不然就成了无脑高情绪的神经病：
     #   1. 阈值抬高：Core 的 aggression 常年 0~20，28 就喊「心里有点不满」等于天天有气；
     #   2. 要持续：只在**连着两次**采样都高时才起效，单次跳一下不算；
@@ -1424,8 +1453,10 @@ def _bond_line(target: Dict[str, Any]) -> str:
     else:
         bits.append("目前没有可靠称呼信息，不要编造名字")
     tag = _name_text(target.get("_mood_tag"))
-    if tag:
-        bits.append(f"TA这会儿的状态是{tag}")
+    emotion = target.get("_emotion_state")
+    emotion_available = isinstance(emotion, dict) and bool(emotion.get("available"))
+    if tag and not emotion_available:
+        bits.append(f"你这会儿的状态是{tag}")
     # 她对 TA 的情绪标签（门面 brief 的 user.label）：翻成一句人话，拿不到就不出。
     # 与关系档位（`_relationship_line`）刻意分开：那个按涨幅/互动算行为倾向，
     # 这个是 Core 情绪分析给她的当下感受。
@@ -3249,6 +3280,7 @@ class MessageGenerator:
         )
         # Relationship wording comes from interaction history, not Core body state.
         relation_line = _relationship_line(target)
+        emotion_line = _emotion_state_line(target)
         bond_line = _bond_line(target)
         # Anchor facts are optional, source-aware context; peer text stays flattened and bounded.
         # No emotional conclusion or required topic is created here.
@@ -3521,6 +3553,8 @@ class MessageGenerator:
             parts.extend(["", f"你现在的状态：{tone or '正常'}。"])
             if relation_line:
                 parts.append(relation_line)
+            if emotion_line:
+                parts.append(emotion_line)
             if not intimate:
                 growth_line = _relationship_growth_line(target)
                 if growth_line:

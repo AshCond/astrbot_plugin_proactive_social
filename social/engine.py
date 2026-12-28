@@ -6539,6 +6539,9 @@ class SocialEngine:
         """
         if isinstance(brief, dict):
             u_copy["_brief"] = brief
+            emotion = brief.get("emotion")
+            if isinstance(emotion, dict) and bool(emotion.get("available")):
+                u_copy["_emotion_state"] = dict(emotion)
             rel = brief.get("relationship")
             if isinstance(rel, dict) and rel:
                 u_copy["_relationship_context"] = rel
