@@ -28,6 +28,7 @@ from .sanitize import (
     neutralize_stale_gap_mentions,
     sanitize_her_prompt_text,
 )
+from .commands import is_command_text
 
 THOUGHT_REPEAT_DAYS = 7.0
 THOUGHT_OPPORTUNITY_TTL = 6 * 3600.0
@@ -133,6 +134,10 @@ def _conversation_rows(u_copy: Dict[str, Any]) -> List[Dict[str, Any]]:
             "out" if str(item.get("dir") or item.get("role") or "") in ("out", "assistant", "bot")
             else "in"
         )
+        # 指令不是聊天：别的插件的「设置关系 恋人」这类指令会被框架剪掉 `/` 后
+        # 当普通消息落账，混进「最近真实对话」只会让模型把指令当成对方刚说的话。
+        if direction == "in" and is_command_text(text):
+            continue
         # 「最近真实的对话」不能把她自己带旧间隔数字的话再当成证据喂回模型；
         # 接口报错文案同理，都不是她真正说过的内容。
         if direction == "out" and (
@@ -165,7 +170,19 @@ def _recent_thought_keys(u: Dict[str, Any], now: float) -> set:
     return keys
 
 
-def _brief_day_lines(engine: Any, u_copy: Dict[str, Any], brief: Any) -> List[str]:
+def _brief_day_lines(
+    engine: Any,
+    u_copy: Dict[str, Any],
+    brief: Any,
+    *,
+    include_day: bool = True,
+) -> List[str]:
+    """把 Core brief 里的身份/作息/日程拼成背景行。
+
+    include_day=False 时不返回日程（刚做过/正在/接下来），只保留身份、穿着、
+    作息与人格框架。`_brief_context_lines` 在生产里会把日程拼成「今天: 刚做过…；
+    正在…」一整行，所以不能靠调用方按行首过滤，必须在这里决定要不要它。
+    """
     if not isinstance(brief, dict):
         brief = u_copy.get("_brief")
     if not isinstance(brief, dict):
@@ -173,11 +190,13 @@ def _brief_day_lines(engine: Any, u_copy: Dict[str, Any], brief: Any) -> List[st
     try:
         fn = getattr(engine, "_brief_context_lines", None)
         if callable(fn):
-            text = fn(brief, include_day=True)
+            text = fn(brief, include_day=include_day)
             if text:
                 return [line.strip() for line in str(text).splitlines() if line.strip()]
     except Exception:
         pass
+    if not include_day:
+        return []
     day = brief.get("day") if isinstance(brief.get("day"), dict) else {}
     lines: List[str] = []
     if day.get("doing"):
@@ -286,10 +305,13 @@ def build_thought(
         pass
 
     # 4. 她此刻正在做的事（Humanoid Core 的 day）
-    for line in day_lines:
-        if "正在" in line or "接下来" in line:
-            text = line.split(":", 1)[-1].strip() if ":" in line else line
-            add_candidate("她正在过自己的生活", "想跟" + target_name + "说说：" + _clean(text, 90), line, "share", 1.6, "day:" + text)
+    # 有最近真实对话时让位给对话：否则「正在 从床上起来走到窗边」这种日程会盖过
+    # 刚说完的「我这就睡」，主动消息又变成按时间表演。
+    if not rows:
+        for line in day_lines:
+            if "正在" in line or "接下来" in line:
+                text = line.split(":", 1)[-1].strip() if ":" in line else line
+                add_candidate("她正在过自己的生活", "想跟" + target_name + "说说：" + _clean(text, 90), line, "share", 1.6, "day:" + text)
 
     # 5. 对方最近真的说过的话
     if last_in:
@@ -302,13 +324,25 @@ def build_thought(
             "in:" + _clean(last_in, 70),
         )
 
-    # 6. 手动触发/外部传入的 preset
+    # 6. 外部传入的 preset（由头/问候/报备/冲动/收场等自动通道）
     if preset:
         try:
             p_meta = preset[1] if isinstance(preset, (tuple, list)) and len(preset) > 1 else {}
-            about = _clean((p_meta or {}).get("about") or "", 100)
+            p_meta = p_meta if isinstance(p_meta, dict) else {}
+            about = _clean(p_meta.get("about") or "", 100)
             if about:
-                add_candidate("手动触发", about, about, "conversation", 2.0, "preset:" + about)
+                # preset 不是「手动触发」：自动通道（由头/问候/报备/冲动/收场）
+                # 都走这里。原来一律写成「手动触发」，记录与起念依据都会误导人。
+                _source = {
+                    "anchor": "由头",
+                    "greet": "问候",
+                    "report": "日程报备",
+                    "impulse": "她自己想说话",
+                    "closer": "收场",
+                    "promise": "兑现承诺",
+                    "thread": "续话",
+                }.get(str(p_meta.get("category") or ""), "由头")
+                add_candidate(_source, about, about, "conversation", 2.0, "preset:" + about)
         except Exception:
             pass
 
@@ -398,12 +432,10 @@ def compose_simulated_message(
         when = moment.strftime("%Y-%m-%d %H:%M")
     except Exception:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
-    day_lines = _brief_day_lines(engine, u_copy, u_copy.get("_brief"))
     conv_rows = _conversation_rows(u_copy)[-4:]
-    if conv_rows:
-        # 最近真实对话还在某个场景里时，日程里的「正在做」只是计划/背景，
-        # 不能盖过刚发生的事，否则她会从床上直接跳去窗边。
-        day_lines = [line for line in day_lines if not line.startswith("正在 ")]
+    day_lines = _brief_day_lines(
+        engine, u_copy, u_copy.get("_brief"), include_day=not conv_rows
+    )
     lines: List[str] = []
     lines.append("【角色自己的起念背景，不是对方消息，也不是要照念的台词。】")
     lines.append("现在是 " + when + "。")

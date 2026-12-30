@@ -6,6 +6,7 @@ from typing import Any
 
 from .reasoning import TOPIC_CONTINUE_THRESHOLD, _num, live_cue
 from .verify import _bigrams, strip_actions
+from .commands import is_command_text
 
 THREADS = frozenset({'probe', 'presence', 'continue', 'continuity'})
 
@@ -120,6 +121,10 @@ def dialogue(
         ts = _num(row.get('ts'))
         text = str(row.get('text') or '').strip()
         direction = row.get('dir', 'in')
+        if direction == 'in' and is_command_text(text):
+            # 历史账本里可能还留着别的插件指令（如「设置关系 恋人」）：
+            # 它们不是对方说的话，不能当「最近真实对话」喂回模型。
+            continue
         if ts > 0 and lower < ts <= now and text and direction in ('in', 'out'):
             result.append({'dir': direction, 'text': text, 'ts': ts})
     return result if any(row['dir'] == 'in' for row in result) else []

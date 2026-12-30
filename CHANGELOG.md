@@ -13,6 +13,16 @@
 - README 与 metadata.yaml 不写版本号；功能项不超过 20 字。只改与本次变更直接相关的文档段落。
 -->
 
+## v5.5.5 — 主动消息真正先接最近对话（2026-12-30）
+
+- **用户可观察**：有最近真实对话时，主动消息不再把 Core 日程里的「刚做过/正在/接下来」带进上下文；「设置关系 恋人」「关系备注 宝宝」这类别的插件的指令不再被当成对方刚说的话；主动消息记录与起念依据里的来源不再一律写「手动触发」，而是按真实通道显示「由头/问候/日程报备」等；模拟触发提示不再残留在 AstrBot 会话历史里被当成用户发言（含普通聊天），启动时还会清掉旧版本留下的残留。
+- **改动**：`social/thoughts.py` 的 `_brief_day_lines` 增加 `include_day`，有最近对话时整段压掉日程（线上 `_brief_context_lines` 会把日程拼成「今天: 刚做过…；正在…」一整行，5.5.4 按行首过滤从未命中）；`build_thought` 有最近对话时不再选日程活动当由头，preset 来源按 category 命名；新增 `social/commands.py` 从宿主 `star_handlers_registry` 收集全部已注册指令名（含 CommandGroupFilter），`engine._looks_like_command`、会话库读取、账本合并、`private_turn.dialogue`、`thoughts._conversation_rows` 统一过滤指令；`generator.generate` 旧生成路径在有最近对话时同样不注入 `_day_line`；`engine._forget_simulated_trigger_message` 改为按 content part/拼接文本包含触发正文匹配，并支持按模拟触发标记清理旧记录，`engine._load_session_history` 在 sanitize 前先跳过模拟提示，`social/sanitize.py` 增加清洗后仍能识别的模拟提示标记；启动时后台清掉旧版本残留在会话历史里的模拟提示；`tests/conftest.py` 在临时目录回退到 cwd 时改用插件内 `.pytest_tmp/` 并在进程退出时清理，`.gitignore` 增加 `.pytest_tmp/`。
+- **原因**：线上 12-30 12:04 的主动消息仍按日程演「面吃完了」，且 5.5.4 的测试桩让 `_brief_day_lines` 走了「正在 …」单独成行的回退分支，没覆盖生产里 `_brief_context_lines` 把日程拼成一整行的格式；同一轮上下文里还混入了「设置关系 恋人」「关系备注 宝宝」两条指令；模拟提示被宿主连同知识库/人设/记忆注入拼成一条 user 消息后，旧清理按整条精确相等永远匹配不上，提示留在历史里被主模型当成用户发言。
+- **理由**：按生产真实格式决定要不要整段日程，而不是按行首字符串过滤；指令识别与框架 CommandFilter 同口径，动态读取注册表，旧宿主/测试环境退回本插件名单；只改上下文与来源标注，不改发送时机、额度、冷却和模型调用次数。
+- **边界**：不修改 Core 日程生成与身体状态；不删除历史账本里的旧消息，只在生成/读取时过滤；不新增配置项；不改变模拟触发链路。
+- **版本**：5.5.4 → 5.5.5。
+- **测试**：`python -m pytest tests -q` —— **4057 passed / 1708 subtests passed**；新增 `tests/test_v555_context_chain.py` 10 条。
+
 ## v5.5.4 — 主动消息先接最近对话（2026-12-28）
 
 - **用户可观察**：有最近真实对话时，主动消息不再因为日程里写着「正在从床上起来走到窗边」就突然换场景；她会先接最近对话停下的地方（例如还躺着/刚睡下），日程只作背景。没有最近对话时，日程活动仍照常可用。

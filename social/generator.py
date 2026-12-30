@@ -3424,7 +3424,9 @@ class MessageGenerator:
         brief = target.get("_brief") if isinstance(target.get("_brief"), dict) else {}
         self_line = _self_line(brief)
         body_line = _body_line_from_brief(brief)
-        day_line = _day_line(brief)
+        # 最近真实对话还在某个场景里时，日程只作背景，不能盖过刚发生的事：
+        # 与模拟路径 compose_simulated_message 保持同一优先级。
+        day_line = _day_line(brief) if not (target.get("conversation") or []) else ""
         material_text = self._material_block(target, {}, now, ref)
 
         weekday_cn = "一二三四五六日"[now.weekday()]

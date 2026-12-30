@@ -36,6 +36,7 @@ except ImportError:
     MessageChain = None
 
 from . import __version__, anchors, anchors as anchor_mod, core_facade, conversation_quality, desire, guards
+from . import commands as command_detect
 from . import intent_record
 from . import impulse
 from . import group_air, open_items, simulated_message, thoughts
@@ -181,8 +182,12 @@ _THREAD_PICK_BUDGET = 0.2        # 一轮接话挑人的时间预算（秒）
 _QUIET_DEFER_MAX_SPAN = 14 * 24 * 3600.0   # 顺延最多看得见 14 天，与重叠计算同上限
 
 # F1：本插件已注册的指令名（用于识别被框架剪掉 `/` 的指令消息）。
+# 真正的完整名单由 social/commands.py 从宿主注册表收集；这里只是兜底，
+# 保证宿主接口不可用或测试替身没有注册表时，本插件自己的指令仍能被识别。
 _COMMAND_NAMES = (
-    "自主社交状态", "社交自检", "触发社交", "主动消息预览", "主动消息记录", "群社交状态",
+    "自主社交状态", "为什么", "asc", "社交自检", "触发社交", "主动消息预览",
+    "主动消息记录", "群社交状态", "触发群发言", "群闸自检", "记忆联动自检",
+    "配置自检", "暂停主动",
 )
 
 # v2.2.49：这些 source 的卡是 Core 按她的人设「排出来」的生活，不是真发生过的事。
@@ -306,28 +311,12 @@ def _looks_like_command(event: Any, raw: str, msg: str) -> bool:
 
     框架会把唤醒前缀从 `message_str` 剪掉，所以只看 `msg.startswith('/')` 会漏判——
     别的插件的指令于是被当成聊天记进来，刷新 last_seen、清掉念头，主动消息再也不触发。
-    三判据：原始消息链里带 `/`、当前文本带 `/`、或命中已注册指令名且是唤醒消息。
+    判据与框架 CommandFilter 同口径：消息链/文本里带 `/`，或命中宿主已注册的指令名
+    且是唤醒消息。注册表不可用时退回本插件自己的指令名单。
     """
-    try:
-        chain = getattr(getattr(event, "message_obj", None), "message", None)
-        if chain:
-            head = "".join(str(getattr(comp, "text", "")) for comp in chain).lstrip()
-            if head.startswith("/"):
-                return True
-    except Exception:
-        pass
-    if str(raw or "").lstrip().startswith("/") or str(msg or "").lstrip().startswith("/"):
-        return True
-    try:
-        wake = bool(getattr(event, "is_at_or_wake_command", False))
-    except Exception:
-        wake = True
-    if wake:
-        body = str(msg or "").strip()
-        for name in _COMMAND_NAMES:
-            if body == name or body.startswith(f"{name} "):
-                return True
-    return False
+    return command_detect.looks_like_command(
+        event, raw, msg, extra=_COMMAND_NAMES
+    )
 
 
 def _intimacy_reason() -> str:
@@ -2341,6 +2330,12 @@ class SocialEngine:
         _mind = asyncio.create_task(self._mind_loop(), name="social-mind")
         self._bg_tasks.add(_mind)
         _mind.add_done_callback(self._bg_tasks.discard)
+        # 清掉旧版本留在会话历史里的模拟触发提示（后台跑，不阻塞加载）。
+        _purge = asyncio.create_task(
+            self._startup_purge_simulated_history(), name="social-purge-sim"
+        )
+        self._bg_tasks.add(_purge)
+        _purge.add_done_callback(self._bg_tasks.discard)
 
     async def _startup_dry_run(self) -> None:
         """等播种跑完再空跑：刚启动时 users 还是空的，跑早了只会得到「0 人」。"""
@@ -2774,12 +2769,15 @@ class SocialEngine:
     async def _forget_simulated_trigger_message(self, umo: str, trigger_text: str) -> bool:
         """把模拟触发用的假用户消息从 AstrBot 会话历史里撤掉。
 
-        撤掉所有「与本次触发正文完全一致、且后面已经有助手回复」的 user 记录：
+        撤掉所有「包含本次触发正文、且后面已经有助手回复」的 user 记录：
         旧实现只删最后一条，重试或连续注入会留下更早的假消息，后续主模型仍会
-        把它当成真实用户发言。没有会话管理器时静默跳过。
+        把它当成真实用户发言。宿主会把记忆/人设/关系等插件注入拼成同一条
+        user 消息的多个 content part，所以不能要求整条 content 与触发正文完全
+        相等——只要有一个 part 或拼接后的正文包含触发正文，就视为这次注入。
+        没有会话管理器时静默跳过。
         """
         body = str(trigger_text or "").strip()
-        if not body or not umo:
+        if not umo:
             return False
         try:
             cm = getattr(self.context, "conversation_manager", None)
@@ -2811,7 +2809,30 @@ class SocialEngine:
             for idx, row in enumerate(history):
                 if str(row.get("role") or "") != "user":
                     continue
-                if self._history_content_text(row.get("content")) != body:
+                content = row.get("content")
+                matched = False
+                if body:
+                    if isinstance(content, (list, tuple)):
+                        for part in content:
+                            part_text = self._history_content_text(part)
+                            if part_text and (part_text == body or body in part_text):
+                                matched = True
+                                break
+                    if not matched:
+                        joined = self._history_content_text(content)
+                        matched = bool(joined and (joined == body or body in joined))
+                else:
+                    # 清理旧记录：不要求知道当时的完整提示，按模拟触发标记认。
+                    if isinstance(content, (list, tuple)):
+                        matched = any(
+                            is_simulated_trigger_text(self._history_content_text(part))
+                            for part in content
+                        )
+                    if not matched:
+                        matched = is_simulated_trigger_text(
+                            self._history_content_text(content)
+                        )
+                if not matched:
                     continue
                 if any(str(r.get("role") or "") == "assistant" for r in history[idx + 1:]):
                     hits.append(idx)
@@ -2850,6 +2871,65 @@ class SocialEngine:
             except Exception as exc:
                 logger.debug(f"[proactive_social] 延后清理模拟触发消息失败: {exc}")
         return False
+
+    async def _purge_simulated_prompt_history(self) -> int:
+        """一次性清掉旧版本留在 AstrBot 会话历史里的模拟触发提示。
+
+        旧清理按「整条 content 完全相等」比对，宿主把知识库/人设/记忆注入拼进
+        同一条 user 消息后永远匹配不上，提示就留在历史里被后续主模型当成用户
+        发言。这里按模拟触发标记认，只处理本插件确实注入过模拟消息的用户。
+        """
+        cleaned = 0
+        try:
+            all_iter = getattr(self.state, "iter_all_users", None)
+            rows = list(all_iter()) if callable(all_iter) else list(self.state.iter_users())
+        except Exception:
+            return 0
+        for row in rows:
+            if len(row) == 5:
+                _bid, _platform, _uid, user, _persona = row
+            else:
+                _bid, _platform, _uid, user = row
+            if not isinstance(user, dict):
+                continue
+            umo = str(user.get("umo") or "")
+            if not umo:
+                continue
+            log = user.get("proactive_log") or []
+            recent_sim = any(
+                isinstance(entry, dict)
+                and "模拟用户消息触发" in str(entry.get("why") or "")
+                for entry in log[-10:]
+            )
+            if not (
+                recent_sim
+                or user.get("pending_simulated")
+                or user.get("last_simulated_timeout")
+            ):
+                continue
+            try:
+                if await self._forget_simulated_trigger_message(umo, ""):
+                    cleaned += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug(
+                    f"[proactive_social] 清理旧模拟触发历史失败（{umo}）：{exc}"
+                )
+        if cleaned:
+            logger.info(
+                f"[proactive_social] 已从 {cleaned} 个会话历史里清掉旧的模拟触发提示"
+            )
+        return cleaned
+
+    async def _startup_purge_simulated_history(self) -> None:
+        try:
+            await asyncio.sleep(6.0)
+            await self._purge_simulated_prompt_history()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(f"[proactive_social] 启动清理旧模拟触发历史失败: {exc}")
 
     def _remember_open_closed(
         self, umo: str, uid: str, about: str, result: str = "", kind: str = "loop", *, bid: str = ""
@@ -3314,6 +3394,13 @@ class SocialEngine:
                 item = dict(row)
                 if is_simulated_trigger_text(item.get("text")):
                     continue
+                if (
+                    str(item.get("dir") or "").strip().lower() != "out"
+                    and command_detect.is_command_text(
+                        item.get("text"), extra=_COMMAND_NAMES
+                    )
+                ):
+                    continue
                 if str(item.get("dir") or "").strip().lower() == "out":
                     raw = str(item.get("text") or "")
                     text = sanitize_her_prompt_text(raw)
@@ -3331,6 +3418,10 @@ class SocialEngine:
             direction = "out" if item.get("dir") == "out" else "in"
             text = str(item.get("text", "") or "").strip()
             if not text or is_simulated_trigger_text(text):
+                continue
+            if direction == "in" and command_detect.is_command_text(
+                text, extra=_COMMAND_NAMES
+            ):
                 continue
             if direction == "out":
                 text = sanitize_her_prompt_text(text)
@@ -3465,10 +3556,18 @@ class SocialEngine:
                 # 会话库里存的是拼装后的消息，同样可能带框架注入块（Core 的事实块
                 # 就是追加在 user 消息后面的，而 AstrBot 存的就是拼装后的那条）。
                 # 不在这里洗，它会直接进生成上下文。
+                if is_simulated_trigger_text(content):
+                    # 主动模拟提示被宿主当成 user 消息存进会话库时，整条跳过：
+                    # 清洗会剥掉它的标题，只留正文，事后再认就认不出来了。
+                    continue
                 text = sanitize_incoming(content)
                 if not text or text.startswith("/") or is_simulated_trigger_text(text):
                     continue
                 direction = "out" if role == "assistant" else "in"
+                if direction == "in" and command_detect.is_command_text(
+                    text, extra=_COMMAND_NAMES
+                ):
+                    continue
                 if direction == "out":
                     text = sanitize_her_prompt_text(text)
                     if not text:
