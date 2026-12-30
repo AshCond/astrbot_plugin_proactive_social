@@ -109,6 +109,7 @@ from .throttle import closeout_allows, closeout_state, throttle
 from .generator import MessageGenerator, grounded_claims
 from .persona import resolve_persona, resolve_persona_by_id, resolve_persona_id, resolve_persona_selection
 from .reasoning import (
+    conversation_closed,
     extract_cue,
     generate_reason,
     greeting_due,
@@ -8737,6 +8738,12 @@ class SocialEngine:
         _route_code, route_text = SocialEngine._route_reason(self, bid, uid, u)
         if _route_code:
             return route_text
+        # 对方已经明确结束这段对话（走啦/睡了/先这样），或上一条主动消息
+        # 还没被接住：等对方先发消息，特别关心也不追。
+        if conversation_closed(u):
+            return "对方已经说了要走/要睡，等 TA 先发消息"
+        if private_turn.proactive_unanswered(u):
+            return "上一条主动发的还没回，现在再发就是追着说"
         # 特别关心（v1.28.17）：这些闸门是给「普通关系」防打扰的；名单里的人已经
         # 被主人点名「多找 TA」，睡眠/静音/冷落等待/冷却都该让路。只保留对方侧的
         # 硬事实：TA 自己的作息明确说这个点不玩手机。
@@ -11580,39 +11587,37 @@ class SocialEngine:
 
 
 
-    async def decorate_simulated_outgoing(self, event: Any) -> bool:
-        """发送前拦下模拟主动链路里的不打扰标记。
+    async def _simulated_question_blocked(
+        self, event: Any, text: str, meta: Dict[str, Any]
+    ) -> bool:
+        """自动主动消息里，没等到对方新回复就发问句/索取回应 → 拦下。
 
-        主模型在模拟链路里判断此刻不该打扰时只回 [[ASO_SILENT]]。这里在
-        on_decorating_result 阶段清空结果，让 AstrBot 不发送任何内容，同时
-        回收待确认标记、退回小时额度并清理假用户消息。
+        主模型被提示约束后仍可能写「宝宝醒了没」「在干嘛」。这种消息在对方
+        没回应时就是追着问，发送前直接清空结果，不发也不记成已发送。
+        手动触发（allow_veto=False）与对方在生成期间已经回复的情况放行。
         """
-        if not simulated_message.event_extra(event, simulated_message.SIM_EXTRA):
+        if not private_turn.is_attention_question(text):
+            return False
+        if not bool(meta.get("allow_veto", True)):
+            return False
+        bid = self._get_bot_id(event)
+        uid = self._get_sender_id(event)
+        try:
+            user = self.state.user(bid, uid)
+        except Exception:
+            return False
+        pending = user.get("pending_simulated") if isinstance(user, dict) else None
+        if not isinstance(pending, dict) or not self._pending_matches(pending, meta):
             return False
         try:
-            result = event.get_result()
-        except Exception:
-            result = None
-        text = ""
-        try:
-            if result is not None:
-                getter = getattr(result, "get_plain_text", None)
-                if callable(getter):
-                    text = str(getter() or "")
-                else:
-                    chain = getattr(result, "chain", None) or []
-                    parts = []
-                    for comp in chain:
-                        part = getattr(comp, "text", None)
-                        if part is None and isinstance(comp, dict):
-                            part = comp.get("text")
-                        if part:
-                            parts.append(str(part))
-                    text = "".join(parts)
-        except Exception:
-            text = ""
-        if not simulated_message.is_silent_text(text):
-            return False
+            seen = float(user.get("last_seen") or 0.0)
+            at = float(pending.get("at") or 0.0)
+        except (TypeError, ValueError):
+            return True
+        return seen <= at
+
+    async def _cancel_simulated_outgoing(self, event: Any, reason: str) -> None:
+        """清空一次不发的模拟主动出站，并回收待确认标记/额度/假用户消息。"""
         try:
             clear = getattr(event, "clear_result", None)
             if callable(clear):
@@ -11622,7 +11627,7 @@ class SocialEngine:
                 if callable(setter):
                     setter(None)
         except Exception as exc:
-            logger.warning(f"[proactive_social] 清空不打扰标记失败: {exc}")
+            logger.warning(f"[proactive_social] 清空不发出站失败: {exc}")
         bid = self._get_bot_id(event)
         uid = self._get_sender_id(event)
         umo = _event_umo(event)
@@ -11650,7 +11655,7 @@ class SocialEngine:
                 try:
                     self._hourly_refund(bid, uid)
                 except Exception as exc:
-                    logger.debug(f"[proactive_social] 不打扰退款失败: {exc}")
+                    logger.debug(f"[proactive_social] 不发出站退款失败: {exc}")
                 try:
                     self._delivery_record(bid, uid, "skipped", self._time())
                 except Exception:
@@ -11665,7 +11670,7 @@ class SocialEngine:
                 except Exception:
                     pass
                 try:
-                    self._note_decision(str(uid), "这次不打扰（主模型选择沉默）")
+                    self._note_decision(str(uid), reason)
                 except Exception:
                     pass
                 if trigger_text and umo:
@@ -11676,8 +11681,51 @@ class SocialEngine:
                         self._bg_tasks.add(task)
                         task.add_done_callback(self._bg_tasks.discard)
                     except Exception as exc:
-                        logger.debug(f"[proactive_social] 排不打扰清理任务失败: {exc}")
-        return True
+                        logger.debug(f"[proactive_social] 排不发出站清理任务失败: {exc}")
+
+    async def decorate_simulated_outgoing(self, event: Any) -> bool:
+        """发送前拦下模拟主动链路里的不打扰标记与追问/索取回应。
+
+        主模型在模拟链路里判断此刻不该打扰时只回 [[ASO_SILENT]]；自动主动
+        消息如果生成成问句（「醒了没」「在干嘛」）且对方没回复，也在这里清空
+        结果。两种情况都会回收待确认标记、退回小时额度并清理假用户消息。
+        """
+        if not simulated_message.event_extra(event, simulated_message.SIM_EXTRA):
+            return False
+        try:
+            result = event.get_result()
+        except Exception:
+            result = None
+        text = ""
+        try:
+            if result is not None:
+                getter = getattr(result, "get_plain_text", None)
+                if callable(getter):
+                    text = str(getter() or "")
+                else:
+                    chain = getattr(result, "chain", None) or []
+                    parts = []
+                    for comp in chain:
+                        part = getattr(comp, "text", None)
+                        if part is None and isinstance(comp, dict):
+                            part = comp.get("text")
+                        if part:
+                            parts.append(str(part))
+                    text = "".join(parts)
+        except Exception:
+            text = ""
+        meta = simulated_message.event_extra(event, simulated_message.SIM_META, {}) or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        if simulated_message.is_silent_text(text):
+            await self._cancel_simulated_outgoing(event, "这次不打扰（主模型选择沉默）")
+            return True
+        if await self._simulated_question_blocked(event, text, meta):
+            await self._cancel_simulated_outgoing(
+                event, "这次是追问/索取回应，自动主动消息不发"
+            )
+            return True
+        return False
 
     def _track_aggression(
         self,

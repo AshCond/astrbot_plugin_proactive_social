@@ -522,12 +522,72 @@ class SimulatedRouteIntegrationTest(unittest.TestCase):
             stack.enter_context(mock.patch("social.engine.resolve_persona_id", new=persona_id))
             yield
 
-    def _speak(self, eng, u):
+    def _speak(self, eng, u, allow_veto=False):
         return asyncio.run(
             SocialEngine._speak_inner(
-                eng, "bot1", "u1", u, 3.0, self.NOW, allow_veto=False
+                eng, "bot1", "u1", u, 3.0, self.NOW, allow_veto=allow_veto
             )
         )
+
+    def test_unanswered_proactive_blocks_automatic_send(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+        u.update({
+            "last_proactive_sent": self.NOW - 1800,
+            "last_proactive_replied": False,
+            "pending_result": "waiting",
+            "last_seen": self.NOW - 7200,
+        })
+        with self._patches(eng):
+            ok, why = self._speak(eng, u, allow_veto=True)
+        self.assertFalse(ok)
+        self.assertIn("还没被接", why)
+        self.assertEqual(adapter.events, [])
+
+    def test_user_said_goodbye_or_sleep_blocks_until_next_real_message(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+        u.update({
+            "last_message": "配置自检 宝宝",
+            "last_seen": self.NOW - 3600,
+            "last_proactive_sent": 0.0,
+            "conversation": [
+                {"dir": "in", "text": "好 宝宝睡", "ts": self.NOW - 3700},
+                {"dir": "in", "text": "触发社交 恋人", "ts": self.NOW - 3600},
+                {"dir": "in", "text": "配置自检 宝宝", "ts": self.NOW - 3500},
+            ],
+        })
+        with self._patches(eng):
+            ok, why = self._speak(eng, u, allow_veto=True)
+        self.assertFalse(ok)
+        self.assertIn("要走/要睡", why)
+        self.assertEqual(adapter.events, [])
+
+    def test_automatic_simulated_question_is_cleared_before_send(self):
+        adapter = _Adapter()
+        eng, u = self._engine(adapter)
+        with self._patches(eng):
+            ok, why = self._speak(eng, u, allow_veto=True)
+            self.assertTrue(ok, why)
+            ev = adapter.events[0]
+
+            class QuestionResult:
+                def get_plain_text(self):
+                    return "（伸了个懒腰）宝宝醒了没❤️"
+
+            ev._result = QuestionResult()
+            cleared = []
+
+            def clear():
+                ev._result = None
+                cleared.append(1)
+
+            ev.clear_result = clear
+            handled = asyncio.run(eng.decorate_simulated_outgoing(ev))
+        self.assertTrue(handled)
+        self.assertEqual(cleared, [1])
+        self.assertIsNone(ev.get_result())
+        self.assertFalse(u.get("pending_simulated"))
 
     def test_default_simulated_route_does_not_fake_sent_and_commits_on_confirmed_outbound(self):
         adapter = _Adapter()

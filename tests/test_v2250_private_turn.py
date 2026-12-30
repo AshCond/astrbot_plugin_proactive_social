@@ -20,7 +20,7 @@ class PrivateTurnTest(unittest.IsolatedAsyncioTestCase):
         user = _user(eng, last_seen=NOW - 500 * 3600, last_message=OLD_QUESTION,
                      last_spoken=NOW - 4 * 3600, last_spoken_text=OLD_ANSWER,
                      last_sent=NOW - 4 * 3600, last_proactive_sent=NOW - 4 * 3600,
-                     last_proactive_replied=False, pending_result='waiting',
+                     last_proactive_replied=True, pending_result='replied',
                      topics=[OLD_QUESTION],
                      conversation=[
                          {'dir': 'in', 'text': OLD_QUESTION, 'ts': NOW - 500 * 3600},
@@ -58,11 +58,14 @@ class PrivateTurnTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(sent)
                 eng._send_with_retry.assert_not_awaited()
 
-    async def test_unanswered_context_does_not_block_a_new_question(self):
+    async def test_unanswered_proactive_blocks_a_new_question(self):
         eng, user = self.make_case()
+        user.update(last_seen=NOW - 500 * 3600, last_proactive_sent=NOW - 4 * 3600,
+                    last_proactive_replied=False, pending_result='waiting')
         sent, reason = await self.send(eng, user, '下午的面试还顺利吗？')
-        self.assertTrue(sent, reason)
-        eng._send_with_retry.assert_awaited_once()
+        self.assertFalse(sent, reason)
+        self.assertIn('还没被接', reason)
+        eng._send_with_retry.assert_not_awaited()
 
     async def test_manual_send_does_not_apply_proactive_answer_shape_gate(self):
         eng, user = self.make_case()
@@ -168,7 +171,7 @@ class PrivateTurnTest(unittest.IsolatedAsyncioTestCase):
     async def test_live_cue_can_follow_up_a_specific_real_event(self):
         eng, user = self.make_case(cue_followup=True, silent_giveup_days=0)
         user.update(last_sent=NOW - 4 * 3600, last_proactive_sent=NOW - 4 * 3600,
-                    last_proactive_replied=False, pending_result='waiting', silent_sent=1,
+                    last_proactive_replied=True, pending_result='replied', silent_sent=1,
                     cue='今天下午面试', cue_due=NOW - 30)
         selected = anchors.anchor_meta({'kind': anchors.KIND_CUE, 'about': '今天下午面试'})
         sent, reason = await self.send(eng, user, '下午的面试还顺利吗？', selected)

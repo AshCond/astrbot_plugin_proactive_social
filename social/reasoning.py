@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from .clock import city_epoch, city_now
+from .commands import is_command_text
 from .textutil import balance_brackets
 
 
@@ -420,6 +421,41 @@ def is_leaving(text: str) -> bool:
     if not body:
         return False
     return any(word in body for word in _LEAVING_WORDS)
+
+
+# 对方明确结束了这段对话（去睡、出门、先忙、拜拜）。与 is_leaving 的区别：
+# 这个要一直保持到对方下一次真实发言，而不是过几小时自动解除。
+_CLOSE_WORDS = (
+    "晚安", "要睡了", "去睡", "先睡", "睡了", "睡吧", "早点睡", "宝宝睡",
+    "你也睡", "你睡", "眯一会", "眯会儿", "困了", "躺了",
+    "走啦", "先走了", "我走了", "走了", "出门了", "出门啦", "去忙", "先忙",
+    "不聊了", "先不聊", "回头聊", "待会说", "回头再说", "下次再聊", "先这样",
+    "拜拜", "再见", "回头见", "明天见", "晚点聊", "好梦",
+)
+
+
+def conversation_closed(user: Dict[str, Any]) -> bool:
+    """对方最后一条真实消息是不是「我走了/我睡了/先这样」。
+
+    指令不是聊天，先过滤；问句不算结束（「你睡了吗」是在问，不是道别）。
+    这个判定不靠时间窗口：对方没再开口，主动消息就一直不追。
+    """
+    rows = _conversation(user)
+    for row in reversed(rows):
+        if str(row.get("dir", "")) == "out":
+            continue
+        text = str(row.get("text", "") or "").strip()
+        if not text or is_command_text(text):
+            continue
+        if text.endswith(("？", "?")) or "吗" in text:
+            return False
+        return any(word in text for word in _CLOSE_WORDS)
+    msg = str(user.get("last_message", "") or "").strip()
+    if msg and not is_command_text(msg):
+        if msg.endswith(("？", "?")) or "吗" in msg:
+            return False
+        return any(word in msg for word in _CLOSE_WORDS)
+    return False
 
 
 # 对方最近说过自己在忙。跟 `_LEAVING_WORDS` 的区别：那个只认**最后一句**是离开语；

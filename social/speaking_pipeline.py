@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from astrbot.api import logger
 
 from . import mind_integration, open_items, simulated_message, thoughts
+from .reasoning import conversation_closed
 from .sanitize import sanitize_prompt_target
 from .engine import (
     ACTIVE_CHAT_GUARD_SECONDS,
@@ -222,6 +223,8 @@ async def _speak_simulated(
         "expires_at": thought.opportunity.expires_at,
         "open_item_id": str((open_row or {}).get("id") or ""),
         "evidence": thought.evidence.to_dict(),
+        # 自动主动消息才允许发送前闸门拦截问句/索取回应；手动触发照旧放行。
+        "allow_veto": bool(allow_veto),
     }
     sender_name = ""
     try:
@@ -391,6 +394,16 @@ async def _speak_inner(
         return _gate_blocked(
             self, "awaiting_reply",
             "上一条主动消息仍在等待对方回复，收到真实新消息前不再自动联系",
+        )
+    if allow_veto and conversation_closed(_base_user):
+        return _gate_blocked(
+            self, "user_closed",
+            "对方已经说了要走/要睡，等 TA 先发消息再联系",
+        )
+    if allow_veto and private_turn.proactive_unanswered(_base_user):
+        return _gate_blocked(
+            self, "awaiting_reply_hard",
+            "上一条主动消息还没被接，等 TA 先发消息再联系",
         )
     if not umo:
         return _gate_blocked(self, "no_session", "没有可用的会话来源（umo），发不出去")

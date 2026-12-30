@@ -27,6 +27,44 @@ def unanswered(user: dict) -> bool:
     return sent > 0 and _num(user.get('last_seen')) <= sent
 
 
+def proactive_unanswered(user: dict) -> bool:
+    """上一条需要回应的主动消息还没被接住。
+
+    以 last_seen 与 last_proactive_sent 比较，而不是只看
+    last_proactive_replied：回复窗口过了以后该标记会一直是 False，
+    但对方后来发过真实消息（last_seen 更晚）就该放行。
+    """
+    try:
+        sent = float(user.get('last_proactive_sent') or 0.0)
+        seen = float(user.get('last_seen') or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if sent <= 0.0:
+        return False
+    if bool(user.get('last_proactive_replied', True)):
+        return False
+    return seen <= sent
+
+
+_ATTENTION_TAIL = re.compile(r'(?:吗|嘛|没)[\s~～❤️💕。.!！…]*$')
+_ATTENTION_PHRASES = re.compile(
+    r'醒了没|醒了吗|还醒着|在干嘛|在吗|在不在|忙吗|暖着吗|好不好|行不行|'
+    r'可以吗|要不要|陪我|理理我|别让我一个人|想我了吗|想不想我'
+)
+
+
+def is_attention_question(text: str) -> bool:
+    """主动消息是不是在追问/索取回应（而不是单纯分享自己）。"""
+    body = strip_actions(text)
+    if not body:
+        return False
+    if '？' in body or '?' in body:
+        return True
+    if _ATTENTION_PHRASES.search(body):
+        return True
+    return bool(_ATTENTION_TAIL.search(body.strip()))
+
+
 def selected_due_cue(user: dict, meta: dict, now: float) -> str:
     cue = live_cue(user, now)
     if not cue:

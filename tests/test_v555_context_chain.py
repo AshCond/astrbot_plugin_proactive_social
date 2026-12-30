@@ -19,7 +19,7 @@ import unittest
 from datetime import datetime
 
 from social import commands as command_detect
-from social import thoughts
+from social import private_turn, reasoning, thoughts
 from social.engine import SocialEngine, _looks_like_command
 from social.sanitize import is_simulated_trigger_text, sanitize_incoming
 
@@ -223,6 +223,59 @@ class ProactiveContextChainTest(unittest.TestCase):
         )
         rows = asyncio.run(SocialEngine._load_session_history(eng, "u:1"))
         self.assertEqual([r["text"] for r in rows], ["reply", "真实用户消息"])
+
+    def test_user_sleep_or_leave_closes_conversation(self):
+        self.assertTrue(reasoning.conversation_closed({
+            "last_message": "配置自检 宝宝",
+            "conversation": [
+                {"dir": "in", "text": "好 宝宝睡", "ts": 100},
+                {"dir": "in", "text": "触发社交 恋人", "ts": 101},
+                {"dir": "in", "text": "配置自检 宝宝", "ts": 102},
+            ],
+        }))
+        self.assertTrue(reasoning.conversation_closed({
+            "last_message": "走啦 宝宝（亲你一口）",
+        }))
+        self.assertFalse(reasoning.conversation_closed({
+            "last_message": "你睡了吗？",
+        }))
+        self.assertFalse(reasoning.conversation_closed({
+            "last_message": "今天天气不错",
+        }))
+
+    def test_unanswered_proactive_is_detected_until_user_replies(self):
+        self.assertTrue(private_turn.proactive_unanswered({
+            "last_proactive_sent": 1000.0,
+            "last_proactive_replied": False,
+            "last_seen": 900.0,
+        }))
+        self.assertFalse(private_turn.proactive_unanswered({
+            "last_proactive_sent": 1000.0,
+            "last_proactive_replied": False,
+            "last_seen": 1100.0,
+        }))
+        self.assertFalse(private_turn.proactive_unanswered({
+            "last_proactive_sent": 1000.0,
+            "last_proactive_replied": True,
+            "last_seen": 900.0,
+        }))
+
+    def test_attention_question_detection(self):
+        for text in (
+            "（伸懒腰）宝宝醒了没❤️",
+            "宝宝还醒着？",
+            "宝宝那边暖着吗",
+            "在干嘛呀",
+            "陪我说会儿话嘛",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(private_turn.is_attention_question(text))
+        for text in (
+            "（把碗推开）面吃完了，脑袋还晕乎乎的。",
+            "窗外下雨了，我刚把粥热上。",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(private_turn.is_attention_question(text))
 
     def test_preset_source_is_not_mislabeled_as_manual_trigger(self):
         thought = thoughts.build_thought(
